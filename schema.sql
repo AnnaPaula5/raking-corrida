@@ -12,7 +12,7 @@
 --
 -- Cada pessoa só edita as próprias corridas. O ranking todo mundo vê.
 -- O perfil (nome e cor) é criado pelo app no primeiro acesso.
--- A mensagem de fé: no Perfil, uma conta toca em "Esta conta publica a mensagem".
+-- A mensagem do dia: no Perfil, uma conta toca em "Esta conta publica a mensagem".
 -- Só essa conta escreve. O texto do dia aparece no ranking para todo mundo.
 -- =====================================================================
 
@@ -56,7 +56,7 @@ create policy "criar propria corrida" on corridas for insert to authenticated wi
 create policy "editar propria corrida" on corridas for update to authenticated using (usuario_id = auth.uid()) with check (usuario_id = auth.uid());
 create policy "excluir propria corrida" on corridas for delete to authenticated using (usuario_id = auth.uid());
 
--- Quem pode publicar a mensagem de fé. Só a primeira conta consegue entrar aqui.
+-- Quem pode publicar a mensagem do dia. Só a primeira conta consegue entrar aqui.
 create table if not exists admins (
   usuario_id  uuid primary key references auth.users(id) on delete cascade,
   criado_em   timestamptz not null default now()
