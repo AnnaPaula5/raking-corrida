@@ -422,7 +422,6 @@ function mostrarTelaFe(mensagens, souAdmin) {
   fundo.innerHTML = `
     <div class="fe-tela" role="dialog" aria-modal="true" aria-labelledby="fe-titulo">
       <div class="rotulo" id="fe-titulo">Mensagem do dia</div>
-      <div class="quando">Hoje</div>
       <p class="fe-texto">${esc(deHoje.texto)}</p>
       <div class="fe-acoes">
         ${souAdmin ? '<button type="button" class="botao sec bloco" id="b-fe">Editar</button>' : ''}
