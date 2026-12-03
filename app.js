@@ -13,7 +13,8 @@ const st = {
   tela: 'ranking',
   periodo: 'mes',
   mes: mesAtual(),
-  form: null
+  form: null,
+  feVista: false
 };
 const app = document.getElementById('app');
 const ls = {
@@ -327,8 +328,11 @@ function montarRanking(perfis, corridas) {
 async function telaRanking(seq) {
   const iv = intervaloPeriodo(st.periodo);
   const filtro = iv ? { gte: { data: iv.de }, lt: { data: iv.ate } } : {};
-  const [perfis, corridas] = await Promise.all([db.list('perfis'), db.list('corridas', filtro)]);
+  const [perfis, corridas, admins, mensagens] = await Promise.all([
+    db.list('perfis'), db.list('corridas', filtro), db.list('admins'), db.list('mensagens')
+  ]);
   if (seq !== renderSeq) return;
+  const souAdmin = admins.some(a => a.usuario_id === st.user.id);
   const lista = montarRanking(perfis, corridas);
   const eu = lista.find(p => p.id === st.perfil.id);
   const max = lista.reduce((m, p) => Math.max(m, p.km), 0);
@@ -388,6 +392,65 @@ async function telaRanking(seq) {
   $$('[data-id]').forEach(el => el.onclick = () => {
     const c = recentes.find(x => x.id === el.dataset.id);
     if (c) abrirEdicao(c);
+  });
+  mostrarTelaFe(mensagens, souAdmin);
+}
+
+function mostrarTelaFe(mensagens, souAdmin) {
+  if (st.feVista) return;
+  const hoje = hojeISO();
+  const ord = [...mensagens].sort((a, b) => b.data.localeCompare(a.data));
+  const deHoje = ord.find(m => m.data === hoje) || null;
+  const mostrar = deHoje || ord[0] || null;
+  if (!mostrar && !souAdmin) { st.feVista = true; return; }
+  st.feVista = true;
+  const quandoTxt = mostrar ? (mostrar.data === hoje ? 'Hoje' : nomeDia(mostrar.data)) : 'Hoje';
+  const fundo = document.createElement('div');
+  fundo.className = 'fe-fundo';
+  fundo.innerHTML = `
+    <div class="fe-tela" role="dialog" aria-modal="true" aria-labelledby="fe-titulo">
+      <div class="rotulo" id="fe-titulo">Mensagem de fé</div>
+      <div class="quando">${esc(quandoTxt)}</div>
+      <p class="fe-texto">${mostrar ? esc(mostrar.texto) : 'Ainda não há mensagem hoje.'}</p>
+      <div class="fe-acoes">
+        ${souAdmin ? `<button type="button" class="botao sec bloco" id="b-fe">${deHoje ? 'Editar' : 'Publicar a de hoje'}</button>` : ''}
+        <button type="button" class="botao bloco" id="b-fechar">Fechar</button>
+      </div>
+    </div>`;
+  const fechar = () => fundo.remove();
+  fundo.addEventListener('click', e => { if (e.target === fundo) fechar(); });
+  document.body.appendChild(fundo);
+  $('#b-fechar', fundo).onclick = fechar;
+  const ed = $('#b-fe', fundo);
+  if (ed) ed.onclick = () => { fechar(); abrirMensagem(deHoje); };
+}
+
+function abrirMensagem(atual) {
+  abrirModal(atual ? 'Editar a mensagem de hoje' : 'Mensagem de fé de hoje', `
+    <form id="mf">
+      <label class="campo"><span>Texto</span>
+        <textarea name="texto" maxlength="800" rows="6" required placeholder="Escreva a mensagem de hoje">${esc(atual?.texto || '')}</textarea></label>
+      <button class="botao bloco">Publicar</button>
+    </form>`, (m, fechar) => {
+    $('#mf', m).onsubmit = async e => {
+      e.preventDefault();
+      const texto = new FormData(e.target).get('texto').trim();
+      if (!texto || texto.length > 800) return toast('Escreva uma mensagem de até 800 letras.');
+      const admins = await db.list('admins');
+      if (!admins.some(a => a.usuario_id === st.user.id)) return toast('Só uma conta pode publicar a mensagem.');
+      const btn = $('button', e.target);
+      btn.disabled = true;
+      try {
+        await tentar(async () => {
+          if (atual) await db.update('mensagens', atual.id, { texto });
+          else await db.insert('mensagens', [{ data: hojeISO(), texto, criado_por: st.user.id }]);
+        });
+      } catch { btn.disabled = false; return; }
+      fechar();
+      toast('Mensagem publicada');
+      render();
+    };
+    $('textarea', m).focus();
   });
 }
 
@@ -525,14 +588,27 @@ function telaLancar() {
 }
 
 async function telaPerfil(seq) {
-  const pessoas = MODO_TESTE
-    ? (await db.list('perfis')).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
-    : [];
+  const [pessoasTodas, admins] = await Promise.all([
+    MODO_TESTE ? db.list('perfis') : Promise.resolve([]),
+    db.list('admins')
+  ]);
   if (seq !== renderSeq) return;
+  const pessoas = pessoasTodas.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
   const o = { cor: corSegura(st.perfil.cor) };
   const eu = st.perfil;
+  const souAdmin = admins.some(a => a.usuario_id === eu.id);
 
   casca('Perfil', `
+    <div class="card">
+      <h2>Mensagem de fé</h2>
+      ${souAdmin
+        ? `<p>Esta conta é a única que publica. As outras pessoas só veem a mensagem ao abrir o app e tocam em Fechar.</p>
+           <button type="button" class="botao bloco" id="b-publicar">Escrever a mensagem de hoje</button>`
+        : admins.length
+          ? '<p>A mensagem de fé aparece ao abrir o app. Só uma conta escreve. As outras só leem e fecham.</p>'
+          : `<p>Uma pessoa do grupo publica a mensagem de fé. Só essa conta escreve. As outras só veem a mensagem e fecham.</p>
+             <button type="button" class="botao bloco" id="b-admin">Esta conta publica a mensagem</button>`}
+    </div>
     <div class="grade-2">
       <div>
         <form class="card" id="f-perfil">
@@ -604,6 +680,19 @@ async function telaPerfil(seq) {
   };
   const nova = $('#b-nova');
   if (nova) nova.onclick = () => modalNovaPessoa();
+  const badmin = $('#b-admin');
+  if (badmin) badmin.onclick = async () => {
+    const atuais = await db.list('admins');
+    if (atuais.length) return toast('Já existe quem publica a mensagem.');
+    await tentar(() => db.insert('admins', [{ usuario_id: st.user.id }]), 'Não foi possível definir');
+    toast('Pronto. A mensagem aparece quando o app abre.');
+    render();
+  };
+  const publicar = $('#b-publicar');
+  if (publicar) publicar.onclick = async () => {
+    const mensagens = await db.list('mensagens');
+    abrirMensagem(mensagens.find(m => m.data === hojeISO()) || null);
+  };
   $$('[data-pessoa]').forEach(b => b.onclick = async () => {
     if (b.dataset.pessoa === eu.id) return;
     const p = pessoas.find(x => x.id === b.dataset.pessoa);

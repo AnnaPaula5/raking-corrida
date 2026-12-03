@@ -12,6 +12,8 @@
 --
 -- Cada pessoa só edita as próprias corridas. O ranking todo mundo vê.
 -- O perfil (nome e cor) é criado pelo app no primeiro acesso.
+-- A mensagem de fé: no Perfil, uma conta toca em "Esta conta publica a mensagem".
+-- Só essa conta escreve. O texto do dia aparece no ranking para todo mundo.
 -- =====================================================================
 
 -- Pessoas que aparecem no ranking. O id é o mesmo do login.
@@ -54,7 +56,45 @@ create policy "criar propria corrida" on corridas for insert to authenticated wi
 create policy "editar propria corrida" on corridas for update to authenticated using (usuario_id = auth.uid()) with check (usuario_id = auth.uid());
 create policy "excluir propria corrida" on corridas for delete to authenticated using (usuario_id = auth.uid());
 
+-- Quem pode publicar a mensagem de fé. Só a primeira conta consegue entrar aqui.
+create table if not exists admins (
+  usuario_id  uuid primary key references auth.users(id) on delete cascade,
+  criado_em   timestamptz not null default now()
+);
+
+-- Uma mensagem por dia.
+create table if not exists mensagens (
+  id          uuid primary key default gen_random_uuid(),
+  data        date not null unique,
+  texto       text not null check (char_length(trim(texto)) between 1 and 800),
+  criado_por  uuid not null default auth.uid() references auth.users(id),
+  criado_em   timestamptz not null default now()
+);
+
+alter table admins enable row level security;
+alter table mensagens enable row level security;
+
+drop policy if exists "ler admins" on admins;
+drop policy if exists "primeira admin" on admins;
+create policy "ler admins" on admins for select to authenticated using (true);
+create policy "primeira admin" on admins for insert to authenticated
+  with check (usuario_id = auth.uid() and not exists (select 1 from admins));
+
+drop policy if exists "ler mensagens" on mensagens;
+drop policy if exists "admin cria mensagem" on mensagens;
+drop policy if exists "admin edita mensagem" on mensagens;
+create policy "ler mensagens" on mensagens for select to authenticated using (true);
+create policy "admin cria mensagem" on mensagens for insert to authenticated
+  with check (criado_por = auth.uid() and exists (select 1 from admins a where a.usuario_id = auth.uid()));
+create policy "admin edita mensagem" on mensagens for update to authenticated
+  using (exists (select 1 from admins a where a.usuario_id = auth.uid()))
+  with check (exists (select 1 from admins a where a.usuario_id = auth.uid()));
+
 revoke all on perfis from anon, public;
 revoke all on corridas from anon, public;
+revoke all on admins from anon, public;
+revoke all on mensagens from anon, public;
 grant select, insert, update on perfis to authenticated;
 grant select, insert, update, delete on corridas to authenticated;
+grant select, insert on admins to authenticated;
+grant select, insert, update on mensagens to authenticated;
