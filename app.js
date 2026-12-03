@@ -28,6 +28,8 @@ const IC = {
   lista: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>',
   mais: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
   perfil: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.6-3.8 4.4-5.5 8-5.5S18.4 17.2 20 21"/></svg>',
+  olho: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+  olhoFechado: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18"/><path d="M10.6 10.6a3 3 0 0 0 4.2 4.2"/><path d="M9.9 5.2A10.8 10.8 0 0 1 12 5c6.5 0 10 7 10 7a18.5 18.5 0 0 1-3.2 4.2M6.1 6.1C3.7 7.8 2 12 2 12a18.8 18.8 0 0 0 6.2 5.8"/></svg>',
   esq: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg>',
   dir: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>'
 };
@@ -223,7 +225,12 @@ function telaLogin(cadastrando = false, aviso = '') {
       <form class="card" id="f-login">
         ${cadastrando ? '<label class="campo"><span>Nome no ranking</span><input type="text" name="nome" maxlength="40" required autocomplete="name" placeholder="Ex.: Ana"></label>' : ''}
         <label class="campo"><span>E-mail</span><input type="email" name="email" autocomplete="username" required></label>
-        <label class="campo"><span>Senha</span><input type="password" name="senha" autocomplete="${cadastrando ? 'new-password' : 'current-password'}" required minlength="6"></label>
+        <label class="campo"><span>Senha</span>
+          <div class="senha-box">
+            <input type="password" name="senha" autocomplete="${cadastrando ? 'new-password' : 'current-password'}" required minlength="6">
+            <button type="button" class="olho" id="b-olho" aria-label="Mostrar senha">${IC.olho}</button>
+          </div>
+        </label>
         <div class="erro" id="login-erro" hidden></div>
         <button class="botao bloco">${cadastrando ? 'Criar conta' : 'Entrar'}</button>
         ${cadastrando ? '<p class="dica">Se o projeto pedir confirmação, chega um e-mail antes de liberar o acesso.</p>' : ''}
@@ -231,6 +238,13 @@ function telaLogin(cadastrando = false, aviso = '') {
       <button type="button" class="botao texto bloco" id="b-modo">${cadastrando ? 'Já tenho conta' : 'Criar conta'}</button>
     </div>`;
   $('#b-modo').onclick = () => telaLogin(!cadastrando);
+  $('#b-olho').onclick = () => {
+    const inp = $('input[name=senha]');
+    const mostrar = inp.type === 'password';
+    inp.type = mostrar ? 'text' : 'password';
+    $('#b-olho').setAttribute('aria-label', mostrar ? 'Ocultar senha' : 'Mostrar senha');
+    $('#b-olho').innerHTML = mostrar ? IC.olhoFechado : IC.olho;
+  };
   $('#f-login').onsubmit = async e => {
     e.preventDefault();
     const fd = new FormData(e.target);
@@ -396,28 +410,26 @@ async function telaRanking(seq) {
   mostrarTelaFe(mensagens, souAdmin);
 }
 
+function chaveFechada() { return 'rc_fe_' + st.user.id; }
+
 function mostrarTelaFe(mensagens, souAdmin) {
   if (st.feVista) return;
-  const hoje = hojeISO();
-  const ord = [...mensagens].sort((a, b) => b.data.localeCompare(a.data));
-  const deHoje = ord.find(m => m.data === hoje) || null;
-  const mostrar = deHoje || ord[0] || null;
-  if (!mostrar && !souAdmin) { st.feVista = true; return; }
+  const deHoje = mensagens.find(m => m.data === hojeISO()) || null;
+  if (!deHoje || ls.get(chaveFechada(), '') === deHoje.id) { st.feVista = true; return; }
   st.feVista = true;
-  const quandoTxt = mostrar ? (mostrar.data === hoje ? 'Hoje' : nomeDia(mostrar.data)) : 'Hoje';
   const fundo = document.createElement('div');
   fundo.className = 'fe-fundo';
   fundo.innerHTML = `
     <div class="fe-tela" role="dialog" aria-modal="true" aria-labelledby="fe-titulo">
       <div class="rotulo" id="fe-titulo">Mensagem do dia</div>
-      <div class="quando">${esc(quandoTxt)}</div>
-      <p class="fe-texto">${mostrar ? esc(mostrar.texto) : 'Ainda não há mensagem hoje.'}</p>
+      <div class="quando">Hoje</div>
+      <p class="fe-texto">${esc(deHoje.texto)}</p>
       <div class="fe-acoes">
-        ${souAdmin ? `<button type="button" class="botao sec bloco" id="b-fe">${deHoje ? 'Editar' : 'Publicar a de hoje'}</button>` : ''}
+        ${souAdmin ? '<button type="button" class="botao sec bloco" id="b-fe">Editar</button>' : ''}
         <button type="button" class="botao bloco" id="b-fechar">Fechar</button>
       </div>
     </div>`;
-  const fechar = () => fundo.remove();
+  const fechar = () => { ls.set(chaveFechada(), deHoje.id); fundo.remove(); };
   fundo.addEventListener('click', e => { if (e.target === fundo) fechar(); });
   document.body.appendChild(fundo);
   $('#b-fechar', fundo).onclick = fechar;
