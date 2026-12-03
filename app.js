@@ -409,7 +409,7 @@ function mostrarTelaFe(mensagens, souAdmin) {
   fundo.className = 'fe-fundo';
   fundo.innerHTML = `
     <div class="fe-tela" role="dialog" aria-modal="true" aria-labelledby="fe-titulo">
-      <div class="rotulo" id="fe-titulo">Mensagem de fé</div>
+      <div class="rotulo" id="fe-titulo">Mensagem do dia</div>
       <div class="quando">${esc(quandoTxt)}</div>
       <p class="fe-texto">${mostrar ? esc(mostrar.texto) : 'Ainda não há mensagem hoje.'}</p>
       <div class="fe-acoes">
@@ -426,7 +426,7 @@ function mostrarTelaFe(mensagens, souAdmin) {
 }
 
 function abrirMensagem(atual) {
-  abrirModal(atual ? 'Editar a mensagem de hoje' : 'Mensagem de fé de hoje', `
+  abrirModal(atual ? 'Editar a mensagem de hoje' : 'Mensagem do dia', `
     <form id="mf">
       <label class="campo"><span>Texto</span>
         <textarea name="texto" maxlength="800" rows="6" required placeholder="Escreva a mensagem de hoje">${esc(atual?.texto || '')}</textarea></label>
@@ -600,13 +600,13 @@ async function telaPerfil(seq) {
 
   casca('Perfil', `
     <div class="card">
-      <h2>Mensagem de fé</h2>
+      <h2>Mensagem do dia</h2>
       ${souAdmin
         ? `<p>Esta conta é a única que publica. As outras pessoas só veem a mensagem ao abrir o app e tocam em Fechar.</p>
            <button type="button" class="botao bloco" id="b-publicar">Escrever a mensagem de hoje</button>`
         : admins.length
-          ? '<p>A mensagem de fé aparece ao abrir o app. Só uma conta escreve. As outras só leem e fecham.</p>'
-          : `<p>Uma pessoa do grupo publica a mensagem de fé. Só essa conta escreve. As outras só veem a mensagem e fecham.</p>
+          ? '<p>A mensagem do dia aparece ao abrir o app. Só uma conta escreve. As outras só leem e fecham.</p>'
+          : `<p>Uma pessoa do grupo publica a mensagem do dia. Só essa conta escreve. As outras só veem a mensagem e fecham.</p>
              <button type="button" class="botao bloco" id="b-admin">Esta conta publica a mensagem</button>`}
     </div>
     <div class="grade-2">
