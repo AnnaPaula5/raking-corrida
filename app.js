@@ -53,11 +53,41 @@ const $ = (sel, raiz = document) => raiz.querySelector(sel);
 const $$ = (sel, raiz = document) => [...raiz.querySelectorAll(sel)];
 const corSegura = c => CORES.includes(c) ? c : CORES[0];
 const inicial = nome => ([...(nome || '?').trim()][0] || '?').toUpperCase();
-const avatar = (nome, cor, grande = false) =>
-  `<span class="avatar${grande ? ' grande' : ''}" style="background:${corSegura(cor)}">${esc(inicial(nome))}</span>`;
+function fotoSegura(s) {
+  return typeof s === 'string' && /^data:image\/jpeg;base64,[a-z0-9+/]+=*$/i.test(s) && s.length <= 200000 ? s : '';
+}
+function avatar(p, grande = false) {
+  const nome = p?.nome || '?';
+  const foto = fotoSegura(p?.foto);
+  const cls = `avatar${grande ? ' grande' : ''}`;
+  if (foto) return `<span class="${cls}"><img src="${foto}" alt=""></span>`;
+  return `<span class="${cls}" style="background:${corSegura(p?.cor)}">${esc(inicial(nome))}</span>`;
+}
+function lerFoto(file) {
+  return new Promise((resolve, reject) => {
+    if (!file || !/^image\//.test(file.type || '')) { reject(new Error('Escolha uma imagem.')); return; }
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const tam = 256;
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = tam;
+      const lado = Math.min(img.width, img.height);
+      canvas.getContext('2d').drawImage(img, (img.width - lado) / 2, (img.height - lado) / 2, lado, lado, 0, 0, tam, tam);
+      URL.revokeObjectURL(url);
+      const data = canvas.toDataURL('image/jpeg', 0.82);
+      if (data.length > 200000) reject(new Error('A foto ficou grande demais. Tente outra.'));
+      else resolve(data);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Não foi possível ler a foto.')); };
+    img.src = url;
+  });
+}
 
 function msgAmigavel(e) {
   const m = String(e?.message || e || '');
+  if (/foto/.test(m) && /schema cache|column/i.test(m))
+    return 'Falta a coluna da foto. No SQL Editor da Supabase, rode: alter table perfis add column if not exists foto text;';
   if (/schema cache|does not exist|relation|could not find the table/i.test(m))
     return 'O banco ainda não tem as tabelas. No SQL Editor da Supabase, cole o arquivo schema.sql e clique em Run.';
   return m || 'Algo deu errado.';
@@ -187,7 +217,7 @@ async function telaEntrada() {
     <div class="login">
       ${marca(pessoas.length ? 'Quem está usando agora?' : 'Registre os km e veja quem correu mais')}
       ${pessoas.length ? `<div class="card"><h2>Continuar como</h2>
-        ${pessoas.map(p => `<button type="button" class="pessoa" data-pessoa="${p.id}">${avatar(p.nome, p.cor)}<span class="info"><span class="tit">${esc(p.nome)}</span></span></button>`).join('')}
+        ${pessoas.map(p => `<button type="button" class="pessoa" data-pessoa="${p.id}">${avatar(p)}<span class="info"><span class="tit">${esc(p.nome)}</span></span></button>`).join('')}
       </div>` : ''}
       <form class="card" id="f-nome">
         <label class="campo"><span>${pessoas.length ? 'Ou entre com outro nome' : 'Seu nome'}</span>
@@ -358,7 +388,7 @@ async function telaRanking(seq) {
     const n = p.n === 0 ? 'ainda não correu' : (p.n === 1 ? '1 corrida' : `${p.n} corridas`);
     return `<div class="rank ${p.id === st.perfil.id ? 'eu' : ''}">
       <div class="lugar ${p.lugar <= 3 ? 'm' + p.lugar : ''}">${p.lugar}</div>
-      ${avatar(p.nome, p.cor)}
+      ${avatar(p)}
       <div class="info">
         <div class="tit"><span class="nome">${esc(p.nome)}</span>${p.id === st.perfil.id ? '<span class="etiqueta">você</span>' : ''}</div>
         <div class="sub">${n}</div>
@@ -377,7 +407,7 @@ async function telaRanking(seq) {
     if (c.duracao_min) partes.push(fmtTempo(c.duracao_min), ritmo(c.duracao_min, c.km) + ' /km');
     if (c.nota) partes.push(c.nota);
     return `<div class="linha ${minha ? 'clicavel' : ''}" ${minha ? `data-id="${c.id}"` : ''}>
-      ${avatar(p?.nome || '?', p?.cor)}
+      ${avatar(p || { nome: 'Alguém' })}
       <div class="info"><div class="tit">${esc(p?.nome || 'Alguém')}</div><div class="sub">${esc(partes.join(' · '))}</div></div>
       <div class="valor">${fmtKm(c.km)}</div></div>`;
   }).join('');
@@ -605,8 +635,8 @@ async function telaPerfil(seq) {
   ]);
   if (seq !== renderSeq) return;
   const pessoas = pessoasTodas.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
-  const o = { cor: corSegura(st.perfil.cor) };
   const eu = st.perfil;
+  const o = { cor: corSegura(eu.cor), foto: fotoSegura(eu.foto) };
   const souAdmin = admins.some(a => a.usuario_id === eu.id);
 
   casca('Perfil', `
@@ -624,8 +654,15 @@ async function telaPerfil(seq) {
       <div>
         <form class="card" id="f-perfil">
           <div class="perfil-topo">
-            ${avatar(eu.nome, o.cor, true)}
-            <div><div class="tit">${esc(eu.nome)}</div><div class="sub">${MODO_TESTE ? 'Neste aparelho' : esc(st.user.email || '')}</div></div>
+            <div id="foto-preview">${avatar({ nome: eu.nome, cor: o.cor, foto: o.foto }, true)}</div>
+            <div>
+              <div class="tit">${esc(eu.nome)}</div>
+              <div class="sub">${MODO_TESTE ? 'Neste aparelho' : esc(st.user.email || '')}</div>
+              <div class="foto-acoes">
+                <label class="botao pq sec">Adicionar foto<input type="file" id="b-foto" accept="image/*" hidden></label>
+                <button type="button" class="botao pq sec" id="b-sem-foto" ${o.foto ? '' : 'hidden'}>Tirar foto</button>
+              </div>
+            </div>
           </div>
           <label class="campo"><span>Nome no ranking</span><input type="text" name="nome" maxlength="40" required value="${esc(eu.nome)}" autocomplete="name"></label>
           <div class="campo" style="margin-bottom:16px"><span class="rotulo">Sua cor</span><div class="chips">${seletorCor(o.cor)}</div></div>
@@ -644,7 +681,7 @@ async function telaPerfil(seq) {
             <div class="sec-tit"><h2>Pessoas neste aparelho</h2><button type="button" class="botao pq sec" id="b-nova">+ Nova</button></div>
             <p class="dica" style="margin-top:0">Toque em alguém para lançar os km dessa pessoa.</p>
             ${pessoas.map(p => `<button type="button" class="pessoa ${p.id === eu.id ? 'eu' : ''}" data-pessoa="${p.id}">
-              ${avatar(p.nome, p.cor)}<span class="info"><span class="tit">${esc(p.nome)}</span></span>
+              ${avatar(p)}<span class="info"><span class="tit">${esc(p.nome)}</span></span>
               ${p.id === eu.id ? '<span class="etiqueta">você</span>' : '<span class="sub">entrar</span>'}</button>`).join('')}
           </div>
           <div class="card">
@@ -666,12 +703,23 @@ async function telaPerfil(seq) {
     </div>`, false);
 
   ligarCor(app, o);
+  const pintarFoto = () => { $('#foto-preview').innerHTML = avatar({ nome: eu.nome, cor: o.cor, foto: o.foto }, true); };
+  $('#b-foto').onchange = async () => {
+    const file = $('#b-foto').files[0];
+    $('#b-foto').value = '';
+    if (!file) return;
+    try { o.foto = await lerFoto(file); }
+    catch (e) { toast(e.message || 'Não foi possível usar a foto.'); return; }
+    $('#b-sem-foto').hidden = false;
+    pintarFoto();
+  };
+  $('#b-sem-foto').onclick = () => { o.foto = ''; $('#b-sem-foto').hidden = true; pintarFoto(); };
   $('#f-perfil').onsubmit = async e => {
     e.preventDefault();
     const nome = new FormData(e.target).get('nome').trim();
     if (!nome || nome.length > 40) return toast('Use um nome de até 40 letras.');
-    await tentar(() => db.update('perfis', eu.id, { nome, cor: o.cor }));
-    st.perfil = { ...eu, nome, cor: o.cor };
+    await tentar(() => db.update('perfis', eu.id, { nome, cor: o.cor, foto: o.foto || null }));
+    st.perfil = { ...eu, nome, cor: o.cor, foto: o.foto || null };
     toast('Perfil salvo');
     render();
   };
