@@ -470,7 +470,7 @@ function abrirMensagem(atual) {
   abrirModal(atual ? 'Editar a mensagem de hoje' : 'Mensagem do dia', `
     <form id="mf">
       <label class="campo"><span>Texto</span>
-        <textarea name="texto" maxlength="800" rows="6" required placeholder="Escreva a mensagem de hoje">${esc(atual?.texto || '')}</textarea></label>
+        <textarea name="texto" maxlength="800" rows="6" required placeholder="Escreva a mensagem de hoje"></textarea></label>
       <button class="botao bloco">Publicar</button>
     </form>`, (m, fechar) => {
     $('#mf', m).onsubmit = async e => {
