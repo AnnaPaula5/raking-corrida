@@ -441,11 +441,12 @@ async function telaRanking(seq) {
 }
 
 function chaveFechada() { return 'rc_fe_' + st.user.id; }
+function marcaFe(m) { return m.id + '\n' + m.texto; }
 
 function mostrarTelaFe(mensagens, souAdmin) {
   if (st.feVista) return;
-  const deHoje = mensagens.find(m => m.data === hojeISO()) || null;
-  if (!deHoje || ls.get(chaveFechada(), '') === deHoje.id) { st.feVista = true; return; }
+  const deHoje = mensagens.find(m => String(m.data).slice(0, 10) === hojeISO()) || null;
+  if (!deHoje || ls.get(chaveFechada(), '') === marcaFe(deHoje)) { st.feVista = true; return; }
   st.feVista = true;
   const fundo = document.createElement('div');
   fundo.className = 'fe-fundo';
@@ -458,7 +459,7 @@ function mostrarTelaFe(mensagens, souAdmin) {
         <button type="button" class="botao bloco" id="b-fechar">Fechar</button>
       </div>
     </div>`;
-  const fechar = () => { ls.set(chaveFechada(), deHoje.id); fundo.remove(); };
+  const fechar = () => { ls.set(chaveFechada(), marcaFe(deHoje)); fundo.remove(); };
   fundo.addEventListener('click', e => { if (e.target === fundo) fechar(); });
   document.body.appendChild(fundo);
   $('#b-fechar', fundo).onclick = fechar;
@@ -467,15 +468,17 @@ function mostrarTelaFe(mensagens, souAdmin) {
 }
 
 function abrirMensagem(atual) {
-  abrirModal(atual ? 'Editar a mensagem de hoje' : 'Mensagem do dia', `
-    <form id="mf">
+  abrirModal('Mensagem do dia', `
+    <form id="mf" autocomplete="off">
       <label class="campo"><span>Texto</span>
-        <textarea name="texto" maxlength="800" rows="6" required placeholder="Escreva a mensagem de hoje"></textarea></label>
+        <textarea name="texto" maxlength="800" rows="6" required placeholder="Escreva a mensagem de hoje" autocomplete="off"></textarea></label>
       <button class="botao bloco">Publicar</button>
     </form>`, (m, fechar) => {
+    const campo = $('textarea', m);
+    campo.value = '';
     $('#mf', m).onsubmit = async e => {
       e.preventDefault();
-      const texto = new FormData(e.target).get('texto').trim();
+      const texto = campo.value.trim();
       if (!texto || texto.length > 800) return toast('Escreva uma mensagem de até 800 letras.');
       const admins = await db.list('admins');
       if (!admins.some(a => a.usuario_id === st.user.id)) return toast('Só uma conta pode publicar a mensagem.');
@@ -483,15 +486,17 @@ function abrirMensagem(atual) {
       btn.disabled = true;
       try {
         await tentar(async () => {
-          if (atual) await db.update('mensagens', atual.id, { texto });
+          const deHoje = atual && String(atual.data).slice(0, 10) === hojeISO() ? atual : null;
+          if (deHoje) await db.update('mensagens', deHoje.id, { texto });
           else await db.insert('mensagens', [{ data: hojeISO(), texto, criado_por: st.user.id }]);
         });
       } catch { btn.disabled = false; return; }
+      st.feVista = false;
       fechar();
       toast('Mensagem publicada');
       render();
     };
-    $('textarea', m).focus();
+    campo.focus();
   });
 }
 
@@ -750,7 +755,7 @@ async function telaPerfil(seq) {
   const publicar = $('#b-publicar');
   if (publicar) publicar.onclick = async () => {
     const mensagens = await db.list('mensagens');
-    abrirMensagem(mensagens.find(m => m.data === hojeISO()) || null);
+    abrirMensagem(mensagens.find(m => String(m.data).slice(0, 10) === hojeISO()) || null);
   };
   $$('[data-pessoa]').forEach(b => b.onclick = async () => {
     if (b.dataset.pessoa === eu.id) return;
