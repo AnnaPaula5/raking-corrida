@@ -356,11 +356,15 @@ async function entrarComo(p) {
   render();
 }
 
+function dentroDoDesafio() {
+  return !!st.desafio && !st.rankingGeral && (st.tela === 'ranking' || st.tela === 'minhas' || st.tela === 'lancar');
+}
 function casca(titulo, corpo, comMes = false) {
+  const podeRegistrar = dentroDoDesafio();
   app.innerHTML = `
     <div class="layout">
       <nav class="nav">${TELAS.map(([id, rot, ic]) => `
-        <button type="button" data-tela="${id}" class="${id === 'lancar' ? 'lancar ' : ''}${st.tela === id ? 'ativo' : ''}">
+        <button type="button" data-tela="${id}" class="${id === 'lancar' ? `lancar ${podeRegistrar ? '' : 'off '}` : ''}${st.tela === id ? 'ativo' : ''}">
           ${id === 'lancar' ? `<span class="bolha">${ic}</span>` : ic}<span>${rot}</span></button>`).join('')}
       </nav>
       <header class="topo"><h1>${esc(titulo)}</h1>${comMes ? `
@@ -372,7 +376,10 @@ function casca(titulo, corpo, comMes = false) {
       <main class="conteudo">${MODO_TESTE ? '<div class="aviso"><b>Modo teste.</b> Este ranking fica só neste navegador. Em Perfil está o caminho para o grupo inteiro ver os mesmos km.</div>' : ''}${corpo}</main>
     </div>`;
   $$('[data-tela]').forEach(b => b.onclick = () => {
-    if (b.dataset.tela === 'lancar') st.form = null;
+    if (b.dataset.tela === 'lancar') {
+      st.form = null;
+      if (!dentroDoDesafio()) { toast('Abra um desafio para registrar.'); return; }
+    }
     if (b.dataset.tela === 'ranking') st.rankingGeral = true;
     irPara(b.dataset.tela);
   });
