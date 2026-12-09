@@ -357,7 +357,8 @@ async function entrarComo(p) {
 }
 
 function dentroDoDesafio() {
-  return !!st.desafio && !st.rankingGeral && (st.tela === 'ranking' || st.tela === 'minhas' || st.tela === 'lancar');
+  return !!st.desafio && !st.rankingGeral && situacaoDesafio(st.desafio) === 'aberto'
+    && (st.tela === 'ranking' || st.tela === 'minhas' || st.tela === 'lancar');
 }
 function casca(titulo, corpo, comMes = false) {
   const podeRegistrar = dentroDoDesafio();
@@ -378,6 +379,10 @@ function casca(titulo, corpo, comMes = false) {
   $$('[data-tela]').forEach(b => b.onclick = () => {
     if (b.dataset.tela === 'lancar') {
       st.form = null;
+      if (st.desafio && !st.rankingGeral && situacaoDesafio(st.desafio) === 'encerrado' && (st.tela === 'ranking' || st.tela === 'minhas')) {
+        toast('Este desafio já encerrou.');
+        return;
+      }
       if (!dentroDoDesafio()) { toast('Abra um desafio para registrar.'); return; }
     }
     if (b.dataset.tela === 'ranking') st.rankingGeral = true;
@@ -437,7 +442,7 @@ async function telaDesafios(seq) {
   const linha = (d, parado) => {
     const dentro = meus.has(d.id);
     return `<div class="desafio ${parado ? 'parado' : ''}">
-      <button type="button" class="info" ${parado ? 'disabled' : `data-abrir="${d.id}"`}>
+      <button type="button" class="info" data-abrir="${d.id}">
         <div class="tit">${esc(d.nome)}</div>
         <div class="sub">${esc(rotuloDesafio(d))}${dentro ? ' · Você participa' : ''}</div>
       </button>
