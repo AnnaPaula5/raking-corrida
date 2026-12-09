@@ -84,7 +84,7 @@ function criaSupabase() {
   };
   const numeros = rows => (rows || []).map(r => {
     const o = { ...r };
-    for (const k of ['km', 'duracao_min']) if (o[k] != null) o[k] = Number(o[k]);
+    for (const k of ['km', 'duracao_min', 'meta_km']) if (o[k] != null) o[k] = Number(o[k]);
     return o;
   });
 

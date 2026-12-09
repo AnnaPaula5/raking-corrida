@@ -6,15 +6,21 @@ const { esc, fmtKm, fmtTempo, ritmo, lerNumero, valorParaCampo, lerTempo, tempoP
 
 const CORES = ['#ea580c', '#0f766e', '#7c3aed', '#db2777', '#0369a1', '#b45309', '#15803d', '#be123c', '#4338ca', '#475569'];
 const PERIODOS = [['semana', 'Semana'], ['mes', 'Mês'], ['ano', 'Ano'], ['geral', 'Geral']];
+const PERIODOS_DESAFIO = [['semana', 'Semana'], ['mes', 'Mês'], ['geral', 'Geral']];
+const PERIODOS_GERAL = [['ano', 'Ano'], ['geral', 'Geral']];
 
 const st = {
   user: null,
   perfil: null,
-  tela: 'ranking',
+  tela: 'desafios',
   periodo: 'mes',
   mes: mesAtual(),
   form: null,
-  feVista: false
+  feVista: false,
+  desafioId: null,
+  desafio: null,
+  rankingGeral: false,
+  periodoGeral: 'geral'
 };
 const app = document.getElementById('app');
 const ls = {
@@ -22,8 +28,11 @@ const ls = {
   set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
 };
 if (PERIODOS.some(([id]) => id === ls.get('rc_periodo', ''))) st.periodo = ls.get('rc_periodo', 'mes');
+if (ls.get('rc_periodo_geral', '') === 'ano') st.periodoGeral = 'ano';
+st.desafioId = ls.get('rc_desafio', null);
 
 const IC = {
+  desafios: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 4v5M16 4v5"/></svg>',
   ranking: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 21h8M12 17v4"/><path d="M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M17 6h2.2a2.8 2.8 0 0 1 0 5.6H17M7 6H4.8a2.8 2.8 0 0 0 0 5.6H7"/></svg>',
   lista: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>',
   mais: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
@@ -34,6 +43,7 @@ const IC = {
   dir: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>'
 };
 const TELAS = [
+  ['desafios', 'Desafios', IC.desafios],
   ['ranking', 'Ranking', IC.ranking],
   ['minhas', 'Minhas', IC.lista],
   ['lancar', 'Registrar', IC.mais],
@@ -89,7 +99,7 @@ function msgAmigavel(e) {
   if (/foto/.test(m) && /schema cache|column/i.test(m))
     return 'Falta a coluna da foto. No SQL Editor da Supabase, rode: alter table perfis add column if not exists foto text;';
   if (/schema cache|does not exist|relation|could not find the table/i.test(m))
-    return 'O banco ainda não tem as tabelas. No SQL Editor da Supabase, cole o arquivo schema.sql e clique em Run.';
+    return 'O banco ainda não tem as tabelas. No SQL Editor da Supabase, cole o trecho dos desafios e clique em Run.';
   return m || 'Algo deu errado.';
 }
 function nomeInicial(user) {
@@ -140,6 +150,42 @@ function marca(sub) {
   return `<div class="marca"><div class="logo">km</div><h1>Ranking de Corrida</h1><p>${sub}</p></div>`;
 }
 
+function diaISO(d) { return String(d || '').slice(0, 10); }
+function situacaoDesafio(d) {
+  const h = hojeISO();
+  const ini = diaISO(d.inicio);
+  const fim = diaISO(d.fim);
+  if (fim < h) return 'encerrado';
+  if (ini > h) return 'futuro';
+  return 'aberto';
+}
+function metaKm(d) {
+  const n = Number(d?.meta_km);
+  return n > 0 ? n : 0;
+}
+function rotuloDesafio(d) {
+  const s = situacaoDesafio(d);
+  const quando = `${ddmm(diaISO(d.inicio))} a ${ddmm(diaISO(d.fim))}`;
+  const nome = s === 'encerrado' ? 'Encerrado' : s === 'futuro' ? 'Ainda não começou' : 'Aberto';
+  const meta = metaKm(d);
+  return `${quando} · ${nome}${meta ? ` · meta ${fmtKm(meta)}` : ''}`;
+}
+async function garantirDesafio() {
+  if (!st.desafioId) { st.desafio = null; return null; }
+  const lista = await db.list('desafios');
+  st.desafio = lista.find(d => d.id === st.desafioId) || null;
+  if (!st.desafio) { st.desafioId = null; ls.set('rc_desafio', null); }
+  return st.desafio;
+}
+function escolherDesafio(d) {
+  st.desafioId = d.id;
+  st.desafio = d;
+  st.rankingGeral = false;
+  st.periodo = 'geral';
+  ls.set('rc_desafio', d.id);
+  ls.set('rc_periodo', 'geral');
+  irPara('ranking');
+}
 function intervaloPeriodo(p) {
   const h = hojeISO();
   if (p === 'semana') {
@@ -327,6 +373,7 @@ function casca(titulo, corpo, comMes = false) {
     </div>`;
   $$('[data-tela]').forEach(b => b.onclick = () => {
     if (b.dataset.tela === 'lancar') st.form = null;
+    if (b.dataset.tela === 'ranking') st.rankingGeral = true;
     irPara(b.dataset.tela);
   });
   $$('[data-mes]').forEach(b => b.onclick = () => { st.mes = addMeses(st.mes, Number(b.dataset.mes)); render(); });
@@ -336,7 +383,20 @@ function irPara(tela) { st.tela = tela; window.scrollTo(0, 0); render(); }
 async function render() {
   const seq = ++renderSeq;
   try {
-    if (st.tela === 'ranking') await telaRanking(seq);
+    if (st.tela !== 'perfil') await garantirDesafio();
+    if (!st.desafio && ((st.tela === 'ranking' && !st.rankingGeral) || st.tela === 'lancar' || st.tela === 'minhas')) st.tela = 'desafios';
+    if (st.tela === 'lancar' && st.desafio) {
+      const sit = situacaoDesafio(st.desafio);
+      const partes = await db.list('participacoes', { eq: { desafio_id: st.desafio.id, usuario_id: st.user.id } });
+      if (seq !== renderSeq) return;
+      if (!partes.length) { toast('Toque em Participar no desafio.'); st.tela = 'desafios'; }
+      else if (sit !== 'aberto') {
+        toast(sit === 'futuro' ? 'Este desafio ainda não começou.' : 'Este desafio já encerrou.');
+        st.tela = 'ranking';
+      }
+    }
+    if (st.tela === 'desafios') await telaDesafios(seq);
+    else if (st.tela === 'ranking') await telaRanking(seq);
     else if (st.tela === 'minhas') await telaMinhas(seq);
     else if (st.tela === 'lancar') telaLancar();
     else if (st.tela === 'perfil') await telaPerfil(seq);
@@ -346,6 +406,159 @@ async function render() {
     casca('Ops', `<div class="card"><p>Não foi possível carregar os dados.</p><p class="erro">${esc(msgAmigavel(e))}</p>
       <button class="botao" onclick="location.reload()">Tentar de novo</button></div>`, false);
   }
+}
+
+function somaDosDesafios(corridas) {
+  const s = corridas.reduce((n, c) => c.desafio_id ? n + (Number(c.km) || 0) : n, 0);
+  return Math.round(s * 100) / 100;
+}
+
+async function telaDesafios(seq) {
+  const [desafios, admins, partes, corridas] = await Promise.all([
+    db.list('desafios'),
+    db.list('admins'),
+    db.list('participacoes', { eq: { usuario_id: st.user.id } }),
+    db.list('corridas')
+  ]);
+  if (seq !== renderSeq) return;
+  const souAdmin = admins.some(a => a.usuario_id === st.user.id);
+  const meus = new Set(partes.map(p => p.desafio_id));
+  const abertos = desafios.filter(d => situacaoDesafio(d) !== 'encerrado')
+    .sort((a, b) => diaISO(a.inicio).localeCompare(diaISO(b.inicio)));
+  const fechados = desafios.filter(d => situacaoDesafio(d) === 'encerrado')
+    .sort((a, b) => diaISO(b.fim).localeCompare(diaISO(a.fim)));
+  const linha = (d, parado) => {
+    const dentro = meus.has(d.id);
+    return `<div class="desafio ${parado ? 'parado' : ''}">
+      <button type="button" class="info" ${parado ? 'disabled' : `data-abrir="${d.id}"`}>
+        <div class="tit">${esc(d.nome)}</div>
+        <div class="sub">${esc(rotuloDesafio(d))}${dentro ? ' · Você participa' : ''}</div>
+      </button>
+      ${souAdmin ? `<div class="acoes"><button type="button" class="botao sec pq" data-editar="${d.id}">Editar</button></div>` : ''}
+    </div>`;
+  };
+  casca('Desafios', `
+    <div class="kpis">
+      <div class="kpi posicao"><div class="rot">Geral</div><div class="val">${fmtKm(somaDosDesafios(corridas))}</div><div class="sub">Soma de todos os desafios</div></div>
+    </div>
+    ${souAdmin ? '<button type="button" class="botao bloco" id="b-novo-desafio" style="margin-bottom:14px">Novo desafio</button>' : ''}
+    ${abertos.length ? abertos.map(d => linha(d, false)).join('') : '<div class="card"><div class="vazio">Nenhum desafio aberto.</div></div>'}
+    ${fechados.length ? `<h2 style="font-size:.95rem;color:var(--suave);margin:16px 0 8px">Encerrados</h2>${fechados.map(d => linha(d, true)).join('')}` : ''}
+  `);
+  const novo = $('#b-novo-desafio');
+  if (novo) novo.onclick = () => abrirDesafio();
+  $$('[data-editar]').forEach(b => b.onclick = () => {
+    const d = desafios.find(x => x.id === b.dataset.editar);
+    if (d) abrirDesafio(d);
+  });
+  $$('[data-abrir]').forEach(b => b.onclick = () => {
+    const d = desafios.find(x => x.id === b.dataset.abrir);
+    if (d) escolherDesafio(d);
+  });
+}
+
+async function participarDoDesafio(d) {
+  try { await tentar(() => db.insert('participacoes', [{ desafio_id: d.id, usuario_id: st.user.id }]), 'Não foi possível participar'); }
+  catch { return; }
+  toast('Você entrou no desafio');
+  render();
+}
+
+async function sairDoDesafio(d) {
+  const ok = await new Promise(res => {
+    abrirModal('Sair do desafio?', `<p>Seu nome sai do ranking de ${esc(d.nome)}. Os km ficam guardados. Se participar de novo, eles voltam.</p>
+      <div class="acoes"><button type="button" class="botao sec" data-n>Cancelar</button><button type="button" class="botao perigo" data-s>Sair</button></div>`,
+      (m, fechar) => {
+        $('[data-n]', m).onclick = () => { fechar(); res(false); };
+        $('[data-s]', m).onclick = () => { fechar(); res(true); };
+      });
+  });
+  if (!ok) return;
+  try { await tentar(() => db.remove('participacoes', { eq: { desafio_id: d.id, usuario_id: st.user.id } }), 'Não foi possível sair'); }
+  catch { return; }
+  toast('Você saiu do desafio');
+  if (st.desafioId === d.id) st.tela = 'desafios';
+  render();
+}
+
+function abrirDesafio(existente) {
+  const hoje = hojeISO();
+  const nome = existente?.nome || '';
+  const inicio = existente ? diaISO(existente.inicio) : hoje;
+  const fim = existente ? diaISO(existente.fim) : hoje;
+  const meta = existente ? (metaKm(existente) ? valorParaCampo(metaKm(existente)) : '') : '100,00';
+  abrirModal(existente ? 'Editar desafio' : 'Novo desafio', `
+    <form id="mf" autocomplete="off">
+      <label class="campo"><span>Nome</span><input name="nome" maxlength="60" required value="${esc(nome)}" placeholder="Ex.: Propósitos"></label>
+      <label class="campo"><span>Começa</span><input name="inicio" type="date" required value="${inicio}"></label>
+      <label class="campo"><span>Termina</span><input name="fim" type="date" required value="${fim}"></label>
+      <label class="campo"><span>Meta em km</span><input name="meta" inputmode="decimal" value="${esc(meta)}" placeholder="100"></label>
+      <label class="campo" style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" name="gente" ${existente ? '' : 'checked'} style="width:auto;margin-top:4px"> Colocar todo mundo que já está no ranking</label>
+      <label class="campo" style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" name="puxar" checked style="width:auto;margin-top:4px"> Colocar neste desafio as corridas que já existem nessas datas</label>
+      <button class="botao bloco">${existente ? 'Salvar' : 'Lançar desafio'}</button>
+    </form>`, (m, fechar) => {
+    $('#mf', m).onsubmit = async e => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const nomeVal = String(fd.get('nome') || '').trim();
+      const inicioVal = fd.get('inicio');
+      const fimVal = fd.get('fim');
+      const metaTxt = String(fd.get('meta') || '').trim();
+      const metaVal = metaTxt ? lerNumero(metaTxt) : null;
+      if (!nomeVal || nomeVal.length > 60) return toast('Escreva um nome de até 60 letras.');
+      if (!inicioVal || !fimVal || fimVal < inicioVal) return toast('A data final precisa ser igual ou depois do começo.');
+      if (metaTxt && !(metaVal > 0)) return toast('A meta precisa ser maior que zero. Ex.: 100.');
+      const btn = $('button.botao', e.target);
+      btn.disabled = true;
+      const dados = { nome: nomeVal, inicio: inicioVal, fim: fimVal, meta_km: metaVal > 0 ? metaVal : null };
+      let salvo;
+      try {
+        salvo = existente
+          ? await tentar(() => db.update('desafios', existente.id, dados), 'Não foi possível salvar')
+          : (await tentar(() => db.insert('desafios', [{ ...dados, criado_por: st.user.id }])))[0];
+        if (fd.get('puxar')) await ajustarCorridas(salvo);
+        if (fd.get('gente')) await colocarTodoMundo(salvo);
+        if (st.desafio && st.desafio.id === salvo.id) st.desafio = { ...st.desafio, ...salvo };
+      } catch { btn.disabled = false; return; }
+      fechar();
+      toast(existente ? 'Desafio atualizado' : 'Desafio lançado');
+      if (existente) render();
+      else escolherDesafio(salvo);
+    };
+  });
+}
+
+async function puxarCorridas(desafio) {
+  const ini = diaISO(desafio.inicio);
+  const fim = diaISO(desafio.fim);
+  const corridas = await db.list('corridas', { gte: { data: ini }, lt: { data: addDias(fim, 1) } });
+  const soltas = corridas.filter(c => !c.desafio_id);
+  for (const c of soltas) await db.update('corridas', c.id, { desafio_id: desafio.id });
+  const ids = [...new Set(soltas.map(c => c.usuario_id))];
+  const ja = new Set((await db.list('participacoes', { eq: { desafio_id: desafio.id } })).map(p => p.usuario_id));
+  const novos = ids.filter(id => id && !ja.has(id)).map(usuario_id => ({ desafio_id: desafio.id, usuario_id }));
+  if (novos.length) await db.insert('participacoes', novos);
+}
+
+async function ajustarCorridas(desafio) {
+  const ini = diaISO(desafio.inicio);
+  const fimExcl = addDias(diaISO(desafio.fim), 1);
+  const ligadas = await db.list('corridas', { eq: { desafio_id: desafio.id } });
+  for (const c of ligadas) {
+    const data = diaISO(c.data);
+    if (data < ini || data >= fimExcl) await db.update('corridas', c.id, { desafio_id: null });
+  }
+  await puxarCorridas(desafio);
+}
+
+async function colocarTodoMundo(desafio) {
+  const [perfis, partes] = await Promise.all([
+    db.list('perfis'),
+    db.list('participacoes', { eq: { desafio_id: desafio.id } })
+  ]);
+  const ja = new Set(partes.map(p => p.usuario_id));
+  const novos = perfis.filter(p => p.id && !ja.has(p.id)).map(p => ({ desafio_id: desafio.id, usuario_id: p.id }));
+  if (novos.length) await db.insert('participacoes', novos);
 }
 
 function montarRanking(perfis, corridas) {
@@ -369,15 +582,80 @@ function montarRanking(perfis, corridas) {
   return lista;
 }
 
+function soltarConfete() {
+  const c = document.createElement('canvas');
+  c.setAttribute('aria-hidden', 'true');
+  c.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:70';
+  document.body.appendChild(c);
+  const ctx = c.getContext('2d');
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const largura = window.innerWidth;
+  const altura = window.innerHeight;
+  c.width = largura * dpr;
+  c.height = altura * dpr;
+  ctx.scale(dpr, dpr);
+  const cores = ['#ea580c', '#fb923c', '#fdba74', '#fff7ed', '#facc15', '#16a34a'];
+  const pecas = Array.from({ length: 90 }, () => ({
+    x: Math.random() * largura,
+    y: -20 - Math.random() * altura * 0.45,
+    r: 4 + Math.random() * 5,
+    v: 2.4 + Math.random() * 3.2,
+    a: Math.random() * Math.PI,
+    va: (Math.random() - 0.5) * 0.22,
+    cor: cores[Math.floor(Math.random() * cores.length)],
+    w: 6 + Math.random() * 6
+  }));
+  const inicio = performance.now();
+  const frame = (t) => {
+    ctx.clearRect(0, 0, largura, altura);
+    for (const p of pecas) {
+      p.y += p.v;
+      p.x += Math.sin(p.a) * 0.9;
+      p.a += p.va;
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.a);
+      ctx.fillStyle = p.cor;
+      ctx.fillRect(-p.w / 2, -p.r / 2, p.w, p.r);
+      ctx.restore();
+    }
+    if (t - inicio < 2600) requestAnimationFrame(frame);
+    else c.remove();
+  };
+  requestAnimationFrame(frame);
+}
+
+function celebrarMeta(km) {
+  if (st.rankingGeral || !st.desafio) return;
+  const meta = metaKm(st.desafio);
+  if (!meta || km < meta) return;
+  const chave = 'rc_meta_' + st.desafio.id;
+  if (Number(ls.get(chave, 0)) >= meta) return;
+  ls.set(chave, meta);
+  soltarConfete();
+}
+
 async function telaRanking(seq) {
-  const iv = intervaloPeriodo(st.periodo);
-  const filtro = iv ? { gte: { data: iv.de }, lt: { data: iv.ate } } : {};
-  const [perfis, corridas, admins, mensagens] = await Promise.all([
+  const geral = st.rankingGeral;
+  const periodo = geral ? st.periodoGeral : (st.periodo === 'semana' || st.periodo === 'geral' ? st.periodo : 'mes');
+  const iv = intervaloPeriodo(periodo);
+  const filtro = {};
+  if (!geral) filtro.eq = { desafio_id: st.desafio.id };
+  if (iv) { filtro.gte = { data: iv.de }; filtro.lt = { data: iv.ate }; }
+  const pedidos = [
     db.list('perfis'), db.list('corridas', filtro), db.list('admins'), db.list('mensagens')
-  ]);
+  ];
+  if (!geral) pedidos.push(db.list('participacoes', { eq: { desafio_id: st.desafio.id } }));
+  const [perfis, corridas, admins, mensagens, partes] = await Promise.all(pedidos);
   if (seq !== renderSeq) return;
   const souAdmin = admins.some(a => a.usuario_id === st.user.id);
-  const lista = montarRanking(perfis, corridas);
+  const ids = new Set((partes || []).map(p => p.usuario_id));
+  const lista = montarRanking(geral ? perfis : perfis.filter(p => ids.has(p.id)), corridas);
+  const meta = geral ? 0 : metaKm(st.desafio);
+  const todas = geral ? corridas : (iv ? await db.list('corridas', { eq: { desafio_id: st.desafio.id } }) : corridas);
+  if (seq !== renderSeq) return;
+  const totais = new Map();
+  for (const c of todas) totais.set(c.usuario_id, (totais.get(c.usuario_id) || 0) + (Number(c.km) || 0));
   const eu = lista.find(p => p.id === st.perfil.id);
   const max = lista.reduce((m, p) => Math.max(m, p.km), 0);
   const total = Math.round(lista.reduce((s, p) => s + p.km, 0) * 100) / 100;
@@ -386,12 +664,15 @@ async function telaRanking(seq) {
   const ranks = lista.map(p => {
     const largura = p.km && max ? Math.max(4, p.km / max * 100) : 0;
     const n = p.n === 0 ? 'ainda não correu' : (p.n === 1 ? '1 corrida' : `${p.n} corridas`);
+    const noDesafio = Math.round((totais.get(p.id) || 0) * 100) / 100;
+    const falta = meta ? Math.max(0, Math.round((meta - noDesafio) * 100) / 100) : 0;
+    const metaTxt = meta ? (falta ? ` · faltam ${fmtKm(falta)} para a meta` : ' · meta batida') : '';
     return `<div class="rank ${p.id === st.perfil.id ? 'eu' : ''}">
       <div class="lugar ${p.lugar <= 3 ? 'm' + p.lugar : ''}">${p.lugar}</div>
       ${avatar(p)}
       <div class="info">
         <div class="tit"><span class="nome">${esc(p.nome)}</span>${p.id === st.perfil.id ? '<span class="etiqueta">você</span>' : ''}</div>
-        <div class="sub">${n}</div>
+        <div class="sub">${n}${metaTxt}</div>
         <div class="barra"><div style="width:${largura}%;background:${corSegura(p.cor)}"></div></div>
       </div>
       <div class="km">${fmtKm(p.km)}</div>
@@ -412,9 +693,13 @@ async function telaRanking(seq) {
       <div class="valor">${fmtKm(c.km)}</div></div>`;
   }).join('');
 
-  casca('Ranking', `
-    <div class="filtros">${PERIODOS.map(([id, rot]) => `<button type="button" class="chip ${st.periodo === id ? 'on' : ''}" data-periodo="${id}">${rot}</button>`).join('')}</div>
-    <p class="dica" style="margin:0 0 12px">${esc(rotuloPeriodo(st.periodo))}. O ranking soma os quilômetros de cada pessoa.</p>
+  const participo = !geral && ids.has(st.user.id);
+  const aberto = !geral && situacaoDesafio(st.desafio) !== 'encerrado';
+  casca(geral ? 'Ranking geral' : st.desafio.nome, `
+    ${!geral && souAdmin ? '<button type="button" class="botao sec bloco" id="b-editar-desafio" style="margin-bottom:12px">Editar desafio</button>' : ''}
+    ${!geral && !participo && aberto ? '<button type="button" class="botao bloco" id="b-participar" style="margin-bottom:12px">Participar</button>' : ''}
+    <div class="filtros">${(geral ? PERIODOS_GERAL : PERIODOS_DESAFIO).map(([id, rot]) => `<button type="button" class="chip ${periodo === id ? 'on' : ''}" data-periodo="${id}">${rot}</button>`).join('')}</div>
+    <p class="dica" style="margin:0 0 12px">${geral ? `De todos os desafios. ${esc(rotuloPeriodo(periodo))}.` : `${esc(rotuloDesafio(st.desafio))}. ${esc(periodo === 'geral' ? 'Todo o desafio' : rotuloPeriodo(periodo))}.`}</p>
     <div class="kpis">
       <div class="kpi posicao"><div class="rot">Sua posição</div><div class="val">${eu ? eu.lugar + 'º' : '—'}</div><div class="sub">${esc(frasePosicao(eu, lista))}</div></div>
       <div class="kpi"><div class="rot">Seus km</div><div class="val">${fmtKm(eu?.km || 0)}</div></div>
@@ -423,20 +708,33 @@ async function telaRanking(seq) {
     <div class="card">${ranks || '<div class="vazio">Nenhuma pessoa no ranking ainda.</div>'}</div>
     <div class="card">
       <h2>Últimas corridas</h2>
-      ${feed || '<div class="vazio">Nenhuma corrida neste período.</div><button type="button" class="botao bloco" id="b-registrar">Registrar corrida</button>'}
-    </div>`);
+      ${feed || `<div class="vazio">Nenhuma corrida neste período.</div>${participo ? '<button type="button" class="botao bloco" id="b-registrar">Registrar corrida</button>' : ''}`}
+    </div>
+    ${participo && aberto ? '<button type="button" class="botao perigo bloco" id="b-sair-desafio" style="margin-top:12px">Sair do desafio</button>' : ''}`);
 
   $$('[data-periodo]').forEach(b => b.onclick = () => {
-    st.periodo = b.dataset.periodo;
-    ls.set('rc_periodo', st.periodo);
+    if (geral) {
+      st.periodoGeral = b.dataset.periodo === 'ano' ? 'ano' : 'geral';
+      ls.set('rc_periodo_geral', st.periodoGeral);
+    } else {
+      st.periodo = b.dataset.periodo === 'semana' || b.dataset.periodo === 'geral' ? b.dataset.periodo : 'mes';
+      ls.set('rc_periodo', st.periodo);
+    }
     render();
   });
   const reg = $('#b-registrar');
   if (reg) reg.onclick = () => { st.form = null; irPara('lancar'); };
+  const editar = $('#b-editar-desafio');
+  if (editar) editar.onclick = () => abrirDesafio(st.desafio);
+  const participar = $('#b-participar');
+  if (participar) participar.onclick = () => participarDoDesafio(st.desafio);
+  const sair = $('#b-sair-desafio');
+  if (sair) sair.onclick = () => sairDoDesafio(st.desafio);
   $$('[data-id]').forEach(el => el.onclick = () => {
     const c = recentes.find(x => x.id === el.dataset.id);
     if (c) abrirEdicao(c);
   });
+  if (!geral) celebrarMeta(Math.round((totais.get(st.perfil.id) || 0) * 100) / 100);
   mostrarTelaFe(mensagens, souAdmin);
 }
 
@@ -481,7 +779,7 @@ function abrirMensagem(atual) {
       const texto = campo.value.trim();
       if (!texto || texto.length > 800) return toast('Escreva uma mensagem de até 800 letras.');
       const admins = await db.list('admins');
-      if (!admins.some(a => a.usuario_id === st.user.id)) return toast('Só uma conta pode publicar a mensagem.');
+      if (!admins.some(a => a.usuario_id === st.user.id)) return toast('Esta conta não publica a mensagem.');
       const btn = $('button', e.target);
       btn.disabled = true;
       try {
@@ -503,7 +801,7 @@ function abrirMensagem(atual) {
 async function telaMinhas(seq) {
   const mes = st.mes;
   const corridas = await db.list('corridas', {
-    eq: { usuario_id: st.perfil.id }, gte: { data: mes }, lt: { data: addMeses(mes, 1) }
+    eq: { usuario_id: st.perfil.id, desafio_id: st.desafio.id }, gte: { data: mes }, lt: { data: addMeses(mes, 1) }
   });
   if (seq !== renderSeq) return;
   corridas.sort((a, b) => b.data.localeCompare(a.data) || (b.criado_em || '').localeCompare(a.criado_em || ''));
@@ -552,14 +850,22 @@ function textoPreview(km, min) {
 }
 
 function telaLancar() {
-  if (!st.form) st.form = { id: null, km: null, data: hojeISO(), tempo: '', nota: '' };
+  const ini = diaISO(st.desafio.inicio);
+  const fim = diaISO(st.desafio.fim);
+  const teto = fim < hojeISO() ? fim : hojeISO();
+  if (!st.form) {
+    let data = hojeISO();
+    if (data < ini) data = ini;
+    if (data > teto) data = teto;
+    st.form = { id: null, km: null, data, tempo: '', nota: '' };
+  }
   const f = st.form;
   casca(f.id ? 'Editar corrida' : 'Registrar corrida', `
     <form class="card" id="f-corrida" style="max-width:560px" novalidate>
       <label class="campo"><span>Quilômetros</span>
         <input type="text" inputmode="decimal" name="km" class="valor-grande" placeholder="0,00" value="${valorParaCampo(f.km)}" autocomplete="off"></label>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-        <label class="campo"><span>Data</span><input type="date" name="data" value="${esc(f.data)}" min="2000-01-01" max="${hojeISO()}" required></label>
+        <label class="campo"><span>Data</span><input type="date" name="data" value="${esc(f.data)}" min="${ini}" max="${teto}" required></label>
         <label class="campo"><span>Tempo (opcional)</span><input type="text" name="tempo" inputmode="numeric" placeholder="45 ou 1:05" value="${esc(f.tempo)}" autocomplete="off"></label>
       </div>
       <label class="campo"><span>Nota (opcional)</span><input type="text" name="nota" maxlength="200" placeholder="Ex.: parque, treino leve" value="${esc(f.nota)}" autocomplete="off"></label>
@@ -592,7 +898,7 @@ function telaLancar() {
     const nota = form.nota.value.trim();
     if (!(km > 0)) return erro('Informe os quilômetros.');
     if (km > 300) return erro('O máximo por corrida é 300 km.');
-    if (!data || data < '2000-01-01' || data > hojeISO()) return erro('Escolha hoje ou um dia que já passou.');
+    if (!data || data < ini || data > teto) return erro('A data precisa estar dentro do desafio.');
     if (tempo != null && (!(tempo >= 1) || tempo > 1440 || Number.isNaN(tempo))) return erro('Tempo inválido. Use 45 ou 1:05, ou deixe em branco.');
     if (nota.length > 200) return erro('A nota pode ter até 200 letras.');
     const dados = { data, km, duracao_min: tempo, nota: nota || null };
@@ -602,7 +908,7 @@ function telaLancar() {
     try {
       await tentar(async () => {
         if (editando) await db.update('corridas', editando, dados);
-        else await db.insert('corridas', [{ ...dados, usuario_id: st.user.id }]);
+        else await db.insert('corridas', [{ ...dados, usuario_id: st.user.id, desafio_id: st.desafio.id }]);
       });
     } catch { btn.disabled = false; return; }
     st.form = null;
@@ -612,12 +918,18 @@ function telaLancar() {
       irPara('minhas');
       return;
     }
-    const iv = intervaloPeriodo(st.periodo);
-    if (iv && (data < iv.de || data >= iv.ate)) {
-      st.periodo = 'geral';
-      ls.set('rc_periodo', 'geral');
-      toast('Corrida registrada. Abri o ranking geral, porque a data é de outro período.');
-    } else toast('Corrida registrada');
+    st.rankingGeral = false;
+    if (st.periodo === 'semana') {
+      const iv = intervaloPeriodo('semana');
+      if (data < iv.de || data >= iv.ate) {
+        st.periodo = 'mes';
+        ls.set('rc_periodo', 'mes');
+      }
+    } else if (st.periodo !== 'mes' && st.periodo !== 'geral') {
+      st.periodo = 'mes';
+      ls.set('rc_periodo', 'mes');
+    }
+    toast('Corrida registrada');
     irPara('ranking');
   };
 
@@ -648,12 +960,12 @@ async function telaPerfil(seq) {
     <div class="card">
       <h2>Mensagem do dia</h2>
       ${souAdmin
-        ? `<p>Esta conta é a única que publica. As outras pessoas só veem a mensagem ao abrir o app e tocam em Fechar.</p>
+        ? `<p>Esta conta já é admin. Ela lança desafios e publica a mensagem. Podem ser duas. As outras pessoas só veem a mensagem e fecham.</p>
            <button type="button" class="botao bloco" id="b-publicar">Escrever a mensagem de hoje</button>`
-        : admins.length
-          ? '<p>A mensagem do dia aparece ao abrir o app. Só uma conta escreve. As outras só leem e fecham.</p>'
-          : `<p>Uma pessoa do grupo publica a mensagem do dia. Só essa conta escreve. As outras só veem a mensagem e fecham.</p>
-             <button type="button" class="botao bloco" id="b-admin">Esta conta publica a mensagem</button>`}
+        : admins.length >= 2
+          ? '<p>As duas contas admin já estão definidas. As outras pessoas só veem a mensagem e fecham.</p>'
+          : `<p>Toque no botão laranja para esta conta virar admin. Aí dá para lançar um desafio e conferir o app. Podem ser duas contas admin.</p>
+             <button type="button" class="botao bloco" id="b-admin">Tornar esta conta admin</button>`}
     </div>
     <div class="grade-2">
       <div>
@@ -747,9 +1059,11 @@ async function telaPerfil(seq) {
   const badmin = $('#b-admin');
   if (badmin) badmin.onclick = async () => {
     const atuais = await db.list('admins');
-    if (atuais.length) return toast('Já existe quem publica a mensagem.');
-    await tentar(() => db.insert('admins', [{ usuario_id: st.user.id }]), 'Não foi possível definir');
-    toast('Pronto. A mensagem aparece quando o app abre.');
+    if (atuais.some(a => a.usuario_id === st.user.id)) return;
+    if (atuais.length >= 2) return toast('Já existem as duas contas.');
+    try { await tentar(() => db.insert('admins', [{ usuario_id: st.user.id }]), 'Não foi possível definir'); }
+    catch { return; }
+    toast('Pronto. Esta conta pode lançar desafios e publicar a mensagem.');
     render();
   };
   const publicar = $('#b-publicar');
