@@ -657,12 +657,14 @@ async function telaRanking(seq) {
   const pedidos = [
     db.list('perfis'), db.list('corridas', filtro), db.list('admins'), db.list('mensagens')
   ];
-  if (!geral) pedidos.push(db.list('participacoes', { eq: { desafio_id: st.desafio.id } }));
+  pedidos.push(geral
+    ? db.list('participacoes')
+    : db.list('participacoes', { eq: { desafio_id: st.desafio.id } }));
   const [perfis, corridas, admins, mensagens, partes] = await Promise.all(pedidos);
   if (seq !== renderSeq) return;
   const souAdmin = admins.some(a => a.usuario_id === st.user.id);
   const ids = new Set((partes || []).map(p => p.usuario_id));
-  const lista = montarRanking(geral ? perfis : perfis.filter(p => ids.has(p.id)), corridas);
+  const lista = montarRanking(perfis.filter(p => ids.has(p.id)), corridas);
   const meta = geral ? 0 : metaKm(st.desafio);
   const todas = geral ? corridas : (iv ? await db.list('corridas', { eq: { desafio_id: st.desafio.id } }) : corridas);
   if (seq !== renderSeq) return;
@@ -691,7 +693,7 @@ async function telaRanking(seq) {
     </div>`;
   }).join('');
 
-  const recentes = [...corridas].sort((a, b) => b.data.localeCompare(a.data) || (b.criado_em || '').localeCompare(a.criado_em || '')).slice(0, 12);
+  const recentes = [...(geral ? corridas.filter(c => ids.has(c.usuario_id)) : corridas)].sort((a, b) => b.data.localeCompare(a.data) || (b.criado_em || '').localeCompare(a.criado_em || '')).slice(0, 12);
   const porId = new Map(perfis.map(p => [p.id, p]));
   const feed = recentes.map(c => {
     const p = porId.get(c.usuario_id);
