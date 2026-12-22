@@ -147,7 +147,7 @@ function seletorCor(atual) {
   return CORES.map(c => `<button type="button" class="chip ${c === atual ? 'on' : ''}" data-cor="${c}" aria-label="Cor" style="padding:7px"><span class="bolinha" style="background:${c};width:18px;height:18px"></span></button>`).join('');
 }
 function marca(sub) {
-  return `<div class="marca"><div class="logo">km</div><h1>Ranking de Corrida</h1><p>${sub}</p></div>`;
+  return `<div class="marca"><img class="logo" src="logo.png" alt="Sett Pro Sport"><h1>Sett Pro Sport</h1><p>${sub}</p></div>`;
 }
 
 function diaISO(d) { return String(d || '').slice(0, 10); }
@@ -606,7 +606,7 @@ function soltarConfete() {
   c.width = largura * dpr;
   c.height = altura * dpr;
   ctx.scale(dpr, dpr);
-  const cores = ['#ea580c', '#fb923c', '#fdba74', '#fff7ed', '#facc15', '#16a34a'];
+  const cores = ['#0094e8', '#38bdf8', '#7dd3fc', '#f0f9ff', '#facc15', '#16a34a'];
   const pecas = Array.from({ length: 90 }, () => ({
     x: Math.random() * largura,
     y: -20 - Math.random() * altura * 0.45,
