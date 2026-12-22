@@ -186,3 +186,84 @@ where d.nome = 'Propósitos'
   and c.desafio_id is null
   and c.data >= date '2026-11-20'
   and c.data < date '2026-12-21';
+
+-- Excluir desafio: só quem administra. As corridas ficam, sem desafio.
+-- Participações do desafio saem junto. Pode rodar de novo.
+do $$
+declare r record;
+begin
+  if to_regclass('public.desafios') is null then
+    return;
+  end if;
+
+  execute 'grant delete on desafios to authenticated';
+  execute 'drop policy if exists "admin exclui desafio" on desafios';
+  execute $p$
+    create policy "admin exclui desafio" on desafios
+      for delete to authenticated
+      using (exists (select 1 from admins a where a.usuario_id = auth.uid()))
+  $p$;
+
+  if to_regclass('public.participacoes') is not null then
+    execute 'grant delete on participacoes to authenticated';
+    execute 'drop policy if exists "admin exclui participacao" on participacoes';
+    execute $p$
+      create policy "admin exclui participacao" on participacoes
+        for delete to authenticated
+        using (exists (select 1 from admins a where a.usuario_id = auth.uid()))
+    $p$;
+  end if;
+
+  if to_regclass('public.corridas') is not null
+     and exists (
+       select 1 from information_schema.columns
+       where table_schema = 'public' and table_name = 'corridas' and column_name = 'desafio_id'
+     ) then
+    for r in
+      select con.conname
+      from pg_constraint con
+      join pg_attribute att on att.attrelid = con.conrelid and att.attnum = any (con.conkey)
+      where con.conrelid = 'public.corridas'::regclass
+        and con.contype = 'f'
+        and att.attname = 'desafio_id'
+    loop
+      execute format('alter table corridas drop constraint %I', r.conname);
+    end loop;
+    execute 'alter table corridas add constraint corridas_desafio_id_fkey foreign key (desafio_id) references desafios(id) on delete set null';
+  end if;
+end $$;
+
+-- Vários esportes: o desafio pode ser só corrida ou de movimento.
+-- No movimento, o km fica vazio. Caminhada e corrida ainda podem informar km.
+-- Pode rodar de novo.
+do $$
+declare r record;
+begin
+  if to_regclass('public.desafios') is not null then
+    execute 'alter table desafios add column if not exists tipo text not null default ''corrida''';
+    execute 'alter table desafios drop constraint if exists desafios_tipo_check';
+    execute 'alter table desafios add constraint desafios_tipo_check check (tipo in (''corrida'', ''movimento''))';
+  end if;
+
+  if to_regclass('public.corridas') is null then
+    return;
+  end if;
+
+  execute 'alter table corridas add column if not exists esporte text';
+  execute 'alter table corridas add column if not exists esporte_nome text';
+  execute 'alter table corridas alter column km drop not null';
+  for r in
+    select con.conname
+    from pg_constraint con
+    where con.conrelid = 'public.corridas'::regclass
+      and con.contype = 'c'
+      and pg_get_constraintdef(con.oid) ilike '%km%'
+  loop
+    execute format('alter table corridas drop constraint %I', r.conname);
+  end loop;
+  execute 'alter table corridas add constraint corridas_km_check check (km is null or (km > 0 and km <= 300))';
+  execute 'alter table corridas drop constraint if exists corridas_esporte_check';
+  execute 'alter table corridas add constraint corridas_esporte_check check (esporte is null or esporte in (''natacao'', ''musculacao'', ''caminhada'', ''corrida'', ''danca'', ''outro''))';
+  execute 'alter table corridas drop constraint if exists corridas_esporte_nome_check';
+  execute 'alter table corridas add constraint corridas_esporte_nome_check check (esporte_nome is null or char_length(trim(esporte_nome)) between 1 and 40)';
+end $$;

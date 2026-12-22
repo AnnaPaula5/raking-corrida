@@ -98,6 +98,8 @@ function msgAmigavel(e) {
   const m = String(e?.message || e || '');
   if (/foto/.test(m) && /schema cache|column/i.test(m))
     return 'Falta a coluna da foto. No SQL Editor da Supabase, rode: alter table perfis add column if not exists foto text;';
+  if (/tipo|esporte|km/i.test(m) && /schema cache|column|check constraint|not-null|null value/i.test(m))
+    return 'Falta atualizar o banco para vários esportes. No SQL Editor da Supabase, rode o trecho "Vários esportes" no final do schema.sql.';
   if (/schema cache|does not exist|relation|could not find the table/i.test(m))
     return 'O banco ainda não tem as tabelas. No SQL Editor da Supabase, cole o trecho dos desafios e clique em Run.';
   return m || 'Algo deu errado.';
@@ -159,14 +161,52 @@ function situacaoDesafio(d) {
   if (ini > h) return 'futuro';
   return 'aberto';
 }
+const ESPORTES = [
+  ['natacao', 'Natação'],
+  ['musculacao', 'Musculação'],
+  ['caminhada', 'Caminhada'],
+  ['corrida', 'Corrida'],
+  ['danca', 'Dança'],
+  ['outro', 'Outros']
+];
 function metaKm(d) {
   const n = Number(d?.meta_km);
   return n > 0 ? n : 0;
+}
+const COR_ESPORTE = {
+  natacao: '#0ea5e9', musculacao: '#8b5cf6', caminhada: '#22c55e',
+  corrida: '#f97316', danca: '#ec4899', outro: '#eab308'
+};
+function corEsporte(id) { return COR_ESPORTE[id] || COR_ESPORTE.outro; }
+function desafioMovimento(d) { return d?.tipo === 'movimento'; }
+function esporteComKm(id) { return id === 'caminhada' || id === 'corrida'; }
+function rotuloEsporte(c) {
+  if (!c?.esporte) return 'Movimento';
+  if (c.esporte === 'outro') return String(c.esporte_nome || 'Outro').trim() || 'Outro';
+  return ESPORTES.find(e => e[0] === c.esporte)?.[1] || 'Movimento';
+}
+function diasEntre(ini, fim) {
+  if (!ini || !fim || fim < ini) return 0;
+  const a = new Date(`${ini}T12:00:00`);
+  const b = new Date(`${fim}T12:00:00`);
+  return Math.round((b - a) / 86400000) + 1;
+}
+function janelaDias(desafio, periodo) {
+  let de = diaISO(desafio.inicio);
+  let ate = diaISO(desafio.fim);
+  const iv = intervaloPeriodo(periodo);
+  if (iv) {
+    if (iv.de > de) de = iv.de;
+    const fimIv = addDias(iv.ate, -1);
+    if (fimIv < ate) ate = fimIv;
+  }
+  return diasEntre(de, ate);
 }
 function rotuloDesafio(d) {
   const s = situacaoDesafio(d);
   const quando = `${ddmm(diaISO(d.inicio))} a ${ddmm(diaISO(d.fim))}`;
   const nome = s === 'encerrado' ? 'Encerrado' : s === 'futuro' ? 'Ainda não começou' : 'Aberto';
+  if (desafioMovimento(d)) return `${quando} · ${nome} · vários esportes`;
   const meta = metaKm(d);
   return `${quando} · ${nome}${meta ? ` · meta ${fmtKm(meta)}` : ''}`;
 }
@@ -223,6 +263,15 @@ function frasePosicao(eu, lista) {
   if (eu.lugar === 1) return 'você lidera';
   const faltam = Math.round((lideres[0].km - eu.km) * 100) / 100;
   return `faltam ${fmtKm(faltam)} para o 1º`;
+}
+function fraseDias(eu, lista) {
+  if (!eu) return '';
+  const lideres = lista.filter(p => p.lugar === 1);
+  if (eu.dias <= 0) return 'registre um movimento';
+  if (eu.lugar === 1 && lideres.length > 1) return 'empatado na liderança';
+  if (eu.lugar === 1) return 'você lidera';
+  const faltam = lideres[0].dias - eu.dias;
+  return faltam === 1 ? 'falta 1 dia para o 1º' : `faltam ${faltam} dias para o 1º`;
 }
 
 async function iniciar() {
@@ -379,9 +428,13 @@ function casca(titulo, corpo, comMes = false) {
   $$('[data-tela]').forEach(b => b.onclick = () => {
     if (b.dataset.tela === 'lancar') {
       st.form = null;
-      if (st.desafio && !st.rankingGeral && situacaoDesafio(st.desafio) === 'encerrado' && (st.tela === 'ranking' || st.tela === 'minhas')) {
-        toast('Este desafio já encerrou.');
-        return;
+      if (st.desafio && !st.rankingGeral && (st.tela === 'ranking' || st.tela === 'minhas')) {
+        const sit = situacaoDesafio(st.desafio);
+        if (sit === 'encerrado') { toast('Este desafio já encerrou.'); return; }
+        if (sit === 'futuro') {
+          toast(`${st.desafio.nome} começa em ${ddmm(diaISO(st.desafio.inicio))}. Os registros abrem nesse dia.`);
+          return;
+        }
       }
       if (!dentroDoDesafio()) { toast('Abra um desafio para registrar.'); return; }
     }
@@ -401,7 +454,11 @@ async function render() {
       const sit = situacaoDesafio(st.desafio);
       const partes = await db.list('participacoes', { eq: { desafio_id: st.desafio.id, usuario_id: st.user.id } });
       if (seq !== renderSeq) return;
-      if (!partes.length) { toast('Toque em Participar no desafio.'); st.tela = 'desafios'; }
+      if (!partes.length) {
+        toast(`Você ainda não participa de ${st.desafio.nome}. Toque em Participar.`);
+        st.tela = sit === 'encerrado' ? 'desafios' : 'ranking';
+        st.rankingGeral = false;
+      }
       else if (sit !== 'aberto') {
         toast(sit === 'futuro' ? 'Este desafio ainda não começou.' : 'Este desafio já encerrou.');
         st.tela = 'ranking';
@@ -446,7 +503,7 @@ async function telaDesafios(seq) {
         <div class="tit">${esc(d.nome)}</div>
         <div class="sub">${esc(rotuloDesafio(d))}${dentro ? ' · Você participa' : ''}</div>
       </button>
-      ${souAdmin ? `<div class="acoes"><button type="button" class="botao sec pq" data-editar="${d.id}">Editar</button></div>` : ''}
+      ${souAdmin ? `<div class="acoes"><button type="button" class="botao sec pq" data-editar="${d.id}">Editar</button><button type="button" class="botao perigo pq" data-excluir="${d.id}">Excluir</button></div>` : ''}
     </div>`;
   };
   casca('Desafios', `
@@ -462,6 +519,10 @@ async function telaDesafios(seq) {
   $$('[data-editar]').forEach(b => b.onclick = () => {
     const d = desafios.find(x => x.id === b.dataset.editar);
     if (d) abrirDesafio(d);
+  });
+  $$('[data-excluir]').forEach(b => b.onclick = () => {
+    const d = desafios.find(x => x.id === b.dataset.excluir);
+    if (d) excluirDesafio(d);
   });
   $$('[data-abrir]').forEach(b => b.onclick = () => {
     const d = desafios.find(x => x.id === b.dataset.abrir);
@@ -499,37 +560,53 @@ function abrirDesafio(existente) {
   const inicio = existente ? diaISO(existente.inicio) : hoje;
   const fim = existente ? diaISO(existente.fim) : hoje;
   const meta = existente ? (metaKm(existente) ? valorParaCampo(metaKm(existente)) : '') : '100,00';
+  const tipo = { v: existente?.tipo === 'movimento' ? 'movimento' : 'corrida' };
   abrirModal(existente ? 'Editar desafio' : 'Novo desafio', `
     <form id="mf" autocomplete="off">
-      <label class="campo"><span>Nome</span><input name="nome" maxlength="60" required value="${esc(nome)}" placeholder="Ex.: Propósitos"></label>
+      <label class="campo"><span>Nome</span><input name="nome" maxlength="60" required value="${esc(nome)}" placeholder="Ex.: 21 dias em movimento"></label>
       <label class="campo"><span>Começa</span><input name="inicio" type="date" required value="${inicio}"></label>
       <label class="campo"><span>Termina</span><input name="fim" type="date" required value="${fim}"></label>
-      <label class="campo"><span>Meta em km</span><input name="meta" inputmode="decimal" value="${esc(meta)}" placeholder="100"></label>
-      <label class="campo" style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" name="gente" ${existente ? '' : 'checked'} style="width:auto;margin-top:4px"> Colocar todo mundo que já está no ranking</label>
-      <label class="campo" style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" name="puxar" checked style="width:auto;margin-top:4px"> Colocar neste desafio as corridas que já existem nessas datas</label>
+      <div class="campo"><span class="rotulo">Tipo</span>
+        <div class="chips">
+          <button type="button" class="chip" data-tipo="corrida">Só corrida</button>
+          <button type="button" class="chip" data-tipo="movimento">Vários esportes</button>
+        </div>
+      </div>
+      <p class="dica" id="aviso-movimento" hidden>O ranking ordena por dias. Cada data conta uma vez, em qualquer esporte.</p>
+      <div id="extra-corrida">
+        <label class="campo"><span>Meta em km</span><input name="meta" inputmode="decimal" value="${esc(meta)}" placeholder="100"></label>
+      </div>
       <button class="botao bloco">${existente ? 'Salvar' : 'Lançar desafio'}</button>
     </form>`, (m, fechar) => {
+    const pintarTipo = () => {
+      $$('[data-tipo]', m).forEach(b => b.classList.toggle('on', b.dataset.tipo === tipo.v));
+      const mov = tipo.v === 'movimento';
+      $('#extra-corrida', m).hidden = mov;
+      $('#aviso-movimento', m).hidden = !mov;
+    };
+    $$('[data-tipo]', m).forEach(b => b.onclick = () => { tipo.v = b.dataset.tipo; pintarTipo(); });
+    pintarTipo();
     $('#mf', m).onsubmit = async e => {
       e.preventDefault();
       const fd = new FormData(e.target);
       const nomeVal = String(fd.get('nome') || '').trim();
       const inicioVal = fd.get('inicio');
       const fimVal = fd.get('fim');
-      const metaTxt = String(fd.get('meta') || '').trim();
+      const mov = tipo.v === 'movimento';
+      const metaTxt = mov ? '' : String(fd.get('meta') || '').trim();
       const metaVal = metaTxt ? lerNumero(metaTxt) : null;
       if (!nomeVal || nomeVal.length > 60) return toast('Escreva um nome de até 60 letras.');
       if (!inicioVal || !fimVal || fimVal < inicioVal) return toast('A data final precisa ser igual ou depois do começo.');
       if (metaTxt && !(metaVal > 0)) return toast('A meta precisa ser maior que zero. Ex.: 100.');
       const btn = $('button.botao', e.target);
       btn.disabled = true;
-      const dados = { nome: nomeVal, inicio: inicioVal, fim: fimVal, meta_km: metaVal > 0 ? metaVal : null };
+      const dados = { nome: nomeVal, inicio: inicioVal, fim: fimVal, tipo: tipo.v, meta_km: !mov && metaVal > 0 ? metaVal : null };
       let salvo;
       try {
         salvo = existente
           ? await tentar(() => db.update('desafios', existente.id, dados), 'Não foi possível salvar')
           : (await tentar(() => db.insert('desafios', [{ ...dados, criado_por: st.user.id }])))[0];
-        if (fd.get('puxar')) await ajustarCorridas(salvo);
-        if (fd.get('gente')) await colocarTodoMundo(salvo);
+        if (existente) await soltarForaDoPeriodo(salvo);
         if (st.desafio && st.desafio.id === salvo.id) st.desafio = { ...st.desafio, ...salvo };
       } catch { btn.disabled = false; return; }
       fechar();
@@ -540,19 +617,38 @@ function abrirDesafio(existente) {
   });
 }
 
-async function puxarCorridas(desafio) {
-  const ini = diaISO(desafio.inicio);
-  const fim = diaISO(desafio.fim);
-  const corridas = await db.list('corridas', { gte: { data: ini }, lt: { data: addDias(fim, 1) } });
-  const soltas = corridas.filter(c => !c.desafio_id);
-  for (const c of soltas) await db.update('corridas', c.id, { desafio_id: desafio.id });
-  const ids = [...new Set(soltas.map(c => c.usuario_id))];
-  const ja = new Set((await db.list('participacoes', { eq: { desafio_id: desafio.id } })).map(p => p.usuario_id));
-  const novos = ids.filter(id => id && !ja.has(id)).map(usuario_id => ({ desafio_id: desafio.id, usuario_id }));
-  if (novos.length) await db.insert('participacoes', novos);
+async function excluirDesafio(d) {
+  const ok = await new Promise(res => {
+    abrirModal('Excluir desafio?', `<p>${esc(d.nome)} sai da lista. As corridas ligadas a ele ficam guardadas, sem desafio.</p>
+      <div class="acoes"><button type="button" class="botao sec" data-n>Cancelar</button><button type="button" class="botao" style="background:var(--perigo);color:#fff" data-s>Excluir</button></div>`,
+      (m, fechar) => {
+        $('[data-n]', m).onclick = () => { fechar(); res(false); };
+        $('[data-s]', m).onclick = () => { fechar(); res(true); };
+      });
+  });
+  if (!ok) return;
+  try {
+    await tentar(async () => {
+      const corridas = await db.list('corridas', { eq: { desafio_id: d.id } });
+      for (const c of corridas) {
+        try { await db.update('corridas', c.id, { desafio_id: null }); } catch { /* o banco solta o restante ao excluir */ }
+      }
+      await db.remove('participacoes', { eq: { desafio_id: d.id } });
+      await db.remove('desafios', { eq: { id: d.id } });
+    }, 'Não foi possível excluir');
+  } catch { return; }
+  if (st.desafioId === d.id) {
+    st.desafioId = null;
+    st.desafio = null;
+    ls.set('rc_desafio', null);
+    st.tela = 'desafios';
+  }
+  toast('Desafio excluído');
+  render();
 }
 
-async function ajustarCorridas(desafio) {
+// Ao mudar as datas de um desafio, registros que ficaram fora do período saem dele.
+async function soltarForaDoPeriodo(desafio) {
   const ini = diaISO(desafio.inicio);
   const fimExcl = addDias(diaISO(desafio.fim), 1);
   const ligadas = await db.list('corridas', { eq: { desafio_id: desafio.id } });
@@ -560,19 +656,19 @@ async function ajustarCorridas(desafio) {
     const data = diaISO(c.data);
     if (data < ini || data >= fimExcl) await db.update('corridas', c.id, { desafio_id: null });
   }
-  await puxarCorridas(desafio);
 }
 
-async function colocarTodoMundo(desafio) {
-  const [perfis, partes] = await Promise.all([
-    db.list('perfis'),
-    db.list('participacoes', { eq: { desafio_id: desafio.id } })
-  ]);
-  const ja = new Set(partes.map(p => p.usuario_id));
-  const novos = perfis.filter(p => p.id && !ja.has(p.id)).map(p => ({ desafio_id: desafio.id, usuario_id: p.id }));
-  if (novos.length) await db.insert('participacoes', novos);
+function colocarLugar(lista, valor) {
+  let lugar = 0, visto = 0, anterior = null;
+  for (const p of lista) {
+    visto += 1;
+    const atual = valor(p);
+    if (anterior === null || atual !== anterior) lugar = visto;
+    anterior = atual;
+    p.lugar = lugar;
+  }
+  return lista;
 }
-
 function montarRanking(perfis, corridas) {
   const mapa = new Map(perfis.map(p => [p.id, { ...p, km: 0, n: 0 }]));
   for (const c of corridas) {
@@ -584,14 +680,104 @@ function montarRanking(perfis, corridas) {
   const lista = [...mapa.values()];
   for (const p of lista) p.km = Math.round(p.km * 100) / 100;
   lista.sort((a, b) => b.km - a.km || a.nome.localeCompare(b.nome, 'pt-BR'));
-  let lugar = 0, visto = 0, anterior = null;
-  for (const p of lista) {
-    visto += 1;
-    if (anterior === null || p.km !== anterior) lugar = visto;
-    anterior = p.km;
-    p.lugar = lugar;
+  return colocarLugar(lista, p => p.km);
+}
+function montarRankingDias(perfis, atividades) {
+  const mapa = new Map(perfis.map(p => [p.id, { ...p, dias: 0, n: 0, km: 0, esportes: new Map(), datas: new Set() }]));
+  for (const c of atividades) {
+    const p = mapa.get(c.usuario_id);
+    if (!p) continue;
+    p.n += 1;
+    p.km += Number(c.km) || 0;
+    p.datas.add(diaISO(c.data));
+    const nome = rotuloEsporte(c);
+    p.esportes.set(nome, (p.esportes.get(nome) || 0) + 1);
   }
-  return lista;
+  const lista = [...mapa.values()];
+  for (const p of lista) {
+    p.dias = p.datas.size;
+    p.km = Math.round(p.km * 100) / 100;
+  }
+  lista.sort((a, b) => b.dias - a.dias || b.n - a.n || a.nome.localeCompare(b.nome, 'pt-BR'));
+  return colocarLugar(lista, p => p.dias);
+}
+function sequenciaAtual(datas, ate) {
+  let dia = datas.has(ate) ? ate : addDias(ate, -1);
+  let n = 0;
+  while (datas.has(dia)) { n += 1; dia = addDias(dia, -1); }
+  return n;
+}
+function fundoQuadrado(esportes) {
+  const cores = [...new Set(esportes.map(corEsporte))];
+  if (cores.length === 1) return cores[0];
+  const passo = 100 / cores.length;
+  return `linear-gradient(135deg, ${cores.map((c, i) => `${c} ${i * passo}% ${(i + 1) * passo}%`).join(', ')})`;
+}
+function montarGrade(desafio, lista, atividades) {
+  const ini = diaISO(desafio.inicio);
+  const fim = diaISO(desafio.fim);
+  const total = diasEntre(ini, fim);
+  if (!total) return { html: '', detalhes: new Map() };
+  const hoje = hojeISO();
+  const ate = hoje < fim ? hoje : fim;
+  const dias = [];
+  for (let i = 0; i < total; i++) dias.push(addDias(ini, i));
+  const porPessoaDia = new Map();
+  for (const c of atividades) {
+    const k = c.usuario_id + '|' + diaISO(c.data);
+    if (!porPessoaDia.has(k)) porPessoaDia.set(k, []);
+    porPessoaDia.get(k).push(c);
+  }
+  const detalhes = new Map();
+  const pessoas = lista.map(p => {
+    const datas = new Set();
+    for (const d of dias) if (porPessoaDia.has(p.id + '|' + d)) datas.add(d);
+    return { p, datas, seq: hoje >= ini ? sequenciaAtual(datas, ate) : 0 };
+  }).sort((a, b) => b.datas.size - a.datas.size || b.seq - a.seq || a.p.nome.localeCompare(b.p.nome, 'pt-BR'));
+  const usados = new Set();
+  const linhas = pessoas.map(({ p, datas, seq }) => {
+    const quadrados = dias.map((d, i) => {
+      const chave = p.id + '|' + d;
+      const ativs = porPessoaDia.get(chave) || [];
+      if (ativs.length) {
+        ativs.forEach(c => usados.add(c.esporte || 'outro'));
+        detalhes.set(chave, { nome: p.nome, dia: d, ativs });
+        return `<button type="button" class="q feito" data-q="${esc(chave)}" style="background:${fundoQuadrado(ativs.map(c => c.esporte))}" title="${esc(ddmm(d))}" aria-label="Dia ${i + 1}, ${esc(ddmm(d))}: ${esc(ativs.map(rotuloEsporte).join(', '))}"></button>`;
+      }
+      return `<span class="q${d > hoje ? ' futuro' : ''}${d === hoje ? ' hoje' : ''}" title="${esc(ddmm(d))}"></span>`;
+    }).join('');
+    return `<div class="grade-pessoa ${p.id === st.perfil.id ? 'eu' : ''}">
+      <div class="grade-nome">${avatar(p)}<span class="nome">${esc(p.nome)}</span>
+        <span class="grade-num">${datas.size}/${total}${seq > 1 ? ` · 🔥${seq}` : ''}${datas.size === total ? ' · ✅' : ''}</span></div>
+      <div class="quadrados" style="--cols:${total <= 31 ? total : Math.ceil(total / Math.ceil(total / 31))}">${quadrados}</div>
+    </div>`;
+  }).join('');
+  const diaN = hoje < ini ? 0 : Math.min(total, diasEntre(ini, hoje));
+  const hojeAtivos = hoje >= ini && hoje <= fim ? pessoas.filter(x => x.datas.has(hoje)).length : 0;
+  const completos = diaN ? pessoas.filter(x => x.datas.size >= diaN).length : 0;
+  let topo;
+  if (hoje < ini) topo = `Começa em ${ddmm(ini)} · ${total} dias`;
+  else if (hoje > fim) {
+    const n = pessoas.filter(x => x.datas.size === total).length;
+    topo = `Encerrado · ${n === 1 ? '1 pessoa concluiu' : `${n} pessoas concluíram`} os ${total} dias`;
+  } else topo = `Dia ${diaN} de ${total} · ${hojeAtivos === 1 ? '1 pessoa se mexeu hoje' : `${hojeAtivos} pessoas se mexeram hoje`} · ${completos === 1 ? '1 está 100% em dia' : `${completos} estão 100% em dia`}`;
+  const legenda = ESPORTES.filter(([id]) => usados.has(id))
+    .map(([id, nome]) => `<span class="leg"><i style="background:${corEsporte(id)}"></i>${nome}</span>`).join('');
+  const html = `<div class="card grade">
+    <h2>Constância</h2>
+    <p class="dica" style="margin:0 0 10px">${esc(topo)}</p>
+    ${linhas || '<div class="vazio">Nenhuma pessoa no desafio ainda.</div>'}
+    ${legenda ? `<div class="legenda">${legenda}</div>` : ''}
+    ${usados.size ? '<p class="dica">Toque num quadrado para ver o que a pessoa fez.</p>' : ''}
+  </div>`;
+  return { html, detalhes };
+}
+function resumoEsportes(mapa) {
+  return [...mapa.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'pt-BR'))
+    .slice(0, 3)
+    .map(([nome, qtd]) => `${nome} ${qtd}`)
+    .join(' · ');
 }
 
 function soltarConfete() {
@@ -637,6 +823,17 @@ function soltarConfete() {
   requestAnimationFrame(frame);
 }
 
+function celebrarDias(atividades) {
+  if (st.rankingGeral || !st.desafio) return;
+  const total = diasEntre(diaISO(st.desafio.inicio), diaISO(st.desafio.fim));
+  const dias = new Set(atividades.filter(c => c.usuario_id === st.perfil.id).map(c => diaISO(c.data))).size;
+  if (!total || dias < total) return;
+  const chave = 'rc_meta_' + st.desafio.id;
+  if (Number(ls.get(chave, 0)) >= total) return;
+  ls.set(chave, total);
+  soltarConfete();
+}
+
 function celebrarMeta(km) {
   if (st.rankingGeral || !st.desafio) return;
   const meta = metaKm(st.desafio);
@@ -664,32 +861,49 @@ async function telaRanking(seq) {
   if (seq !== renderSeq) return;
   const souAdmin = admins.some(a => a.usuario_id === st.user.id);
   const ids = new Set((partes || []).map(p => p.usuario_id));
-  const lista = montarRanking(perfis.filter(p => ids.has(p.id)), corridas);
-  const meta = geral ? 0 : metaKm(st.desafio);
+  const mov = !geral && desafioMovimento(st.desafio);
+  const pessoas = perfis.filter(p => ids.has(p.id));
+  const lista = mov ? montarRankingDias(pessoas, corridas) : montarRanking(pessoas, corridas);
+  const meta = geral || mov ? 0 : metaKm(st.desafio);
   const todas = geral ? corridas : (iv ? await db.list('corridas', { eq: { desafio_id: st.desafio.id } }) : corridas);
   if (seq !== renderSeq) return;
   const totais = new Map();
   for (const c of todas) totais.set(c.usuario_id, (totais.get(c.usuario_id) || 0) + (Number(c.km) || 0));
   const eu = lista.find(p => p.id === st.perfil.id);
-  const max = lista.reduce((m, p) => Math.max(m, p.km), 0);
+  const totalDias = mov ? janelaDias(st.desafio, periodo) : 0;
+  const max = lista.reduce((m, p) => Math.max(m, mov ? p.dias : p.km), 0);
   const total = Math.round(lista.reduce((s, p) => s + p.km, 0) * 100) / 100;
-  const quemCorreu = lista.filter(p => p.km > 0).length;
+  const quemCorreu = lista.filter(p => (mov ? p.dias : p.km) > 0).length;
+  const grade = mov ? montarGrade(st.desafio, pessoas, todas) : null;
 
   const ranks = lista.map(p => {
-    const largura = p.km && max ? Math.max(4, p.km / max * 100) : 0;
-    const n = p.n === 0 ? 'ainda não correu' : (p.n === 1 ? '1 corrida' : `${p.n} corridas`);
-    const noDesafio = Math.round((totais.get(p.id) || 0) * 100) / 100;
-    const falta = meta ? Math.max(0, Math.round((meta - noDesafio) * 100) / 100) : 0;
-    const metaTxt = meta ? (falta ? ` · faltam ${fmtKm(falta)} para a meta` : ' · meta batida') : '';
+    const medida = mov ? p.dias : p.km;
+    const teto = mov ? Math.max(totalDias, max) : max;
+    const largura = medida && teto ? Math.max(4, medida / teto * 100) : 0;
+    let sub;
+    if (mov) {
+      const diasTxt = periodo === 'geral'
+        ? `${p.dias} de ${totalDias} ${totalDias === 1 ? 'dia' : 'dias'}`
+        : `${p.dias} ${p.dias === 1 ? 'dia' : 'dias'}`;
+      const esportes = p.dias ? resumoEsportes(p.esportes) : 'ainda não se mexeu';
+      sub = `${diasTxt} · ${esportes}`;
+    } else {
+      const n = p.n === 0 ? 'ainda não correu' : (p.n === 1 ? '1 corrida' : `${p.n} corridas`);
+      const noDesafio = Math.round((totais.get(p.id) || 0) * 100) / 100;
+      const falta = meta ? Math.max(0, Math.round((meta - noDesafio) * 100) / 100) : 0;
+      const metaTxt = meta ? (falta ? ` · faltam ${fmtKm(falta)} para a meta` : ' · meta batida') : '';
+      sub = n + metaTxt;
+    }
+    const valor = mov ? `${p.dias}<div class="sub">${p.dias === 1 ? 'dia' : 'dias'}</div>` : fmtKm(p.km);
     return `<div class="rank ${p.id === st.perfil.id ? 'eu' : ''}">
       <div class="lugar ${p.lugar <= 3 ? 'm' + p.lugar : ''}">${p.lugar}</div>
       ${avatar(p)}
       <div class="info">
         <div class="tit"><span class="nome">${esc(p.nome)}</span>${p.id === st.perfil.id ? '<span class="etiqueta">você</span>' : ''}</div>
-        <div class="sub">${n}${metaTxt}</div>
+        <div class="sub">${esc(sub)}</div>
         <div class="barra"><div style="width:${largura}%;background:${corSegura(p.cor)}"></div></div>
       </div>
-      <div class="km">${fmtKm(p.km)}</div>
+      <div class="km">${valor}</div>
     </div>`;
   }).join('');
 
@@ -699,12 +913,18 @@ async function telaRanking(seq) {
     const p = porId.get(c.usuario_id);
     const minha = c.usuario_id === st.perfil.id;
     const partes = [quando(c.data)];
-    if (c.duracao_min) partes.push(fmtTempo(c.duracao_min), ritmo(c.duracao_min, c.km) + ' /km');
+    const kmNum = Number(c.km) || 0;
+    const movimento = mov || (!kmNum && c.esporte);
+    if (movimento) partes.push(rotuloEsporte(c));
+    if (c.duracao_min) partes.push(fmtTempo(c.duracao_min));
+    if (kmNum && c.duracao_min && !movimento) partes.push(ritmo(c.duracao_min, c.km) + ' /km');
+    if (movimento && kmNum) partes.push(fmtKm(c.km));
     if (c.nota) partes.push(c.nota);
+    const valor = movimento ? (c.duracao_min ? fmtTempo(c.duracao_min) : (kmNum ? fmtKm(c.km) : rotuloEsporte(c))) : fmtKm(c.km);
     return `<div class="linha ${minha ? 'clicavel' : ''}" ${minha ? `data-id="${c.id}"` : ''}>
       ${avatar(p || { nome: 'Alguém' })}
       <div class="info"><div class="tit">${esc(p?.nome || 'Alguém')}</div><div class="sub">${esc(partes.join(' · '))}</div></div>
-      <div class="valor">${fmtKm(c.km)}</div></div>`;
+      <div class="valor">${esc(valor)}</div></div>`;
   }).join('');
 
   const participo = !geral && ids.has(st.user.id);
@@ -713,16 +933,20 @@ async function telaRanking(seq) {
     ${!geral && souAdmin ? '<button type="button" class="botao sec bloco" id="b-editar-desafio" style="margin-bottom:12px">Editar desafio</button>' : ''}
     ${!geral && !participo && aberto ? '<button type="button" class="botao bloco" id="b-participar" style="margin-bottom:12px">Participar</button>' : ''}
     <div class="filtros">${(geral ? PERIODOS_GERAL : PERIODOS_DESAFIO).map(([id, rot]) => `<button type="button" class="chip ${periodo === id ? 'on' : ''}" data-periodo="${id}">${rot}</button>`).join('')}</div>
-    <p class="dica" style="margin:0 0 12px">${geral ? `De todos os desafios. ${esc(rotuloPeriodo(periodo))}.` : `${esc(rotuloDesafio(st.desafio))}. ${esc(periodo === 'geral' ? 'Todo o desafio' : rotuloPeriodo(periodo))}.`}</p>
+    <p class="dica" style="margin:0 0 12px">${geral ? `De todos os desafios. ${esc(rotuloPeriodo(periodo))}.` : `${esc(rotuloDesafio(st.desafio))}. ${esc(periodo === 'geral' ? 'Todo o desafio' : rotuloPeriodo(periodo))}.`}${mov ? ' Vários esportes no mesmo dia contam como um dia.' : ''}</p>
     <div class="kpis">
-      <div class="kpi posicao"><div class="rot">Sua posição</div><div class="val">${eu ? eu.lugar + 'º' : '—'}</div><div class="sub">${esc(frasePosicao(eu, lista))}</div></div>
-      <div class="kpi"><div class="rot">Seus km</div><div class="val">${fmtKm(eu?.km || 0)}</div></div>
-      <div class="kpi"><div class="rot">Grupo</div><div class="val">${fmtKm(total)}</div><div class="sub">${quemCorreu === 1 ? '1 pessoa correu' : quemCorreu + ' pessoas correram'}</div></div>
+      <div class="kpi posicao"><div class="rot">Sua posição</div><div class="val">${eu ? eu.lugar + 'º' : '—'}</div><div class="sub">${esc(mov ? fraseDias(eu, lista) : frasePosicao(eu, lista))}</div></div>
+      ${mov
+        ? `<div class="kpi"><div class="rot">Seus dias</div><div class="val">${eu?.dias || 0}</div><div class="sub">de ${totalDias}</div></div>
+           <div class="kpi"><div class="rot">Grupo</div><div class="val">${quemCorreu}</div><div class="sub">${quemCorreu === 1 ? '1 pessoa se mexeu' : 'pessoas se mexeram'}</div></div>`
+        : `<div class="kpi"><div class="rot">Seus km</div><div class="val">${fmtKm(eu?.km || 0)}</div></div>
+           <div class="kpi"><div class="rot">Grupo</div><div class="val">${fmtKm(total)}</div><div class="sub">${quemCorreu === 1 ? '1 pessoa correu' : quemCorreu + ' pessoas correram'}</div></div>`}
     </div>
-    <div class="card">${ranks || '<div class="vazio">Nenhuma pessoa no ranking ainda.</div>'}</div>
+    ${grade ? grade.html : ''}
+    <div class="card">${mov ? '<h2>Ranking por dias</h2>' : ''}${ranks || '<div class="vazio">Nenhuma pessoa no ranking ainda.</div>'}</div>
     <div class="card">
-      <h2>Últimas corridas</h2>
-      ${feed || `<div class="vazio">Nenhuma corrida neste período.</div>${participo ? '<button type="button" class="botao bloco" id="b-registrar">Registrar corrida</button>' : ''}`}
+      <h2>${mov ? 'Últimos movimentos' : 'Últimas corridas'}</h2>
+      ${feed || `<div class="vazio">${mov ? 'Nenhum movimento neste período.' : 'Nenhuma corrida neste período.'}</div>${participo ? `<button type="button" class="botao bloco" id="b-registrar">${mov ? 'Registrar movimento' : 'Registrar corrida'}</button>` : ''}`}
     </div>
     ${participo && aberto ? '<button type="button" class="botao perigo bloco" id="b-sair-desafio" style="margin-top:12px">Sair do desafio</button>' : ''}`);
 
@@ -748,7 +972,22 @@ async function telaRanking(seq) {
     const c = recentes.find(x => x.id === el.dataset.id);
     if (c) abrirEdicao(c);
   });
-  if (!geral) celebrarMeta(Math.round((totais.get(st.perfil.id) || 0) * 100) / 100);
+  if (grade) $$('[data-q]').forEach(b => b.onclick = () => {
+    const d = grade.detalhes.get(b.dataset.q);
+    if (!d) return;
+    const itens = d.ativs.map(c => {
+      const partes = [];
+      if (c.duracao_min) partes.push(fmtTempo(c.duracao_min));
+      if (Number(c.km) > 0) partes.push(fmtKm(c.km));
+      return `<div class="linha"><span class="bolinha" style="background:${corEsporte(c.esporte)}"></span>
+        <div class="info"><div class="tit">${esc(rotuloEsporte(c))}</div>${c.nota ? `<div class="sub">${esc(c.nota)}</div>` : ''}</div>
+        <div class="valor">${esc(partes.join(' · '))}</div></div>`;
+    }).join('');
+    abrirModal(`${d.nome} · ${nomeDia(d.dia)}`, `${itens}<button type="button" class="botao sec bloco" data-fechar style="margin-top:14px">Fechar</button>`,
+      (m, fechar) => { $('[data-fechar]', m).onclick = fechar; });
+  });
+  if (!geral && mov) celebrarDias(todas);
+  else if (!geral) celebrarMeta(Math.round((totais.get(st.perfil.id) || 0) * 100) / 100);
   mostrarTelaFe(mensagens, souAdmin);
 }
 
@@ -818,31 +1057,41 @@ async function telaMinhas(seq) {
     eq: { usuario_id: st.perfil.id, desafio_id: st.desafio.id }, gte: { data: mes }, lt: { data: addMeses(mes, 1) }
   });
   if (seq !== renderSeq) return;
+  const mov = desafioMovimento(st.desafio);
   corridas.sort((a, b) => b.data.localeCompare(a.data) || (b.criado_em || '').localeCompare(a.criado_em || ''));
   const total = Math.round(corridas.reduce((s, c) => s + Number(c.km || 0), 0) * 100) / 100;
+  const diasMes = new Set(corridas.map(c => diaISO(c.data))).size;
   let min = 0, kmComTempo = 0;
-  for (const c of corridas) if (c.duracao_min) { min += c.duracao_min; kmComTempo += Number(c.km); }
-  const ritmoMed = min && kmComTempo ? ritmo(min, kmComTempo) : '';
+  for (const c of corridas) if (c.duracao_min) { min += c.duracao_min; kmComTempo += Number(c.km) || 0; }
+  const ritmoMed = !mov && min && kmComTempo ? ritmo(min, kmComTempo) : '';
 
   let html = '', dia = '';
   for (const c of corridas) {
     if (c.data !== dia) { dia = c.data; html += `<div class="dia">${esc(nomeDia(c.data))}</div>`; }
     const partes = [];
-    if (c.duracao_min) partes.push(fmtTempo(c.duracao_min), ritmo(c.duracao_min, c.km) + ' /km');
+    if (mov) {
+      if (c.duracao_min) partes.push(fmtTempo(c.duracao_min));
+      if (Number(c.km) > 0) partes.push(fmtKm(c.km));
+    } else if (c.duracao_min) partes.push(fmtTempo(c.duracao_min), ritmo(c.duracao_min, c.km) + ' /km');
     if (c.nota) partes.push(c.nota);
+    const titulo = mov ? rotuloEsporte(c) : fmtKm(c.km);
     html += `<div class="linha clicavel" data-id="${c.id}">
-      <div class="info"><div class="tit">${fmtKm(c.km)}</div><div class="sub">${esc(partes.join(' · ') || 'Sem tempo informado')}</div></div>
+      <div class="info"><div class="tit">${esc(titulo)}</div><div class="sub">${esc(partes.join(' · ') || (mov ? 'Dia em movimento' : 'Sem tempo informado'))}</div></div>
     </div>`;
   }
 
-  casca('Minhas corridas', `
+  casca(mov ? 'Meus movimentos' : 'Minhas corridas', `
     <div class="kpis">
-      <div class="kpi posicao"><div class="rot">No mês</div><div class="val">${fmtKm(total)}</div></div>
-      <div class="kpi"><div class="rot">Corridas</div><div class="val">${corridas.length}</div></div>
-      <div class="kpi"><div class="rot">Ritmo médio</div><div class="val">${ritmoMed || '—'}</div>${ritmoMed ? '<div class="sub">min/km</div>' : ''}</div>
+      ${mov
+        ? `<div class="kpi posicao"><div class="rot">Dias no mês</div><div class="val">${diasMes}</div></div>
+           <div class="kpi"><div class="rot">Movimentos</div><div class="val">${corridas.length}</div></div>
+           <div class="kpi"><div class="rot">Tempo</div><div class="val">${min ? fmtTempo(min) : '—'}</div></div>`
+        : `<div class="kpi posicao"><div class="rot">No mês</div><div class="val">${fmtKm(total)}</div></div>
+           <div class="kpi"><div class="rot">Corridas</div><div class="val">${corridas.length}</div></div>
+           <div class="kpi"><div class="rot">Ritmo médio</div><div class="val">${ritmoMed || '—'}</div>${ritmoMed ? '<div class="sub">min/km</div>' : ''}</div>`}
     </div>
     <div class="card">
-      ${html || `<div class="vazio">Nenhuma corrida em ${esc(nomeMes(mes))}.</div><button type="button" class="botao bloco" id="b-registrar">Registrar corrida</button>`}
+      ${html || `<div class="vazio">${mov ? 'Nenhum movimento' : 'Nenhuma corrida'} em ${esc(nomeMes(mes))}.</div><button type="button" class="botao bloco" id="b-registrar">${mov ? 'Registrar movimento' : 'Registrar corrida'}</button>`}
     </div>`, true);
 
   const reg = $('#b-registrar');
@@ -851,7 +1100,10 @@ async function telaMinhas(seq) {
 }
 
 function abrirEdicao(c) {
-  st.form = { id: c.id, km: c.km, data: c.data, tempo: tempoParaCampo(c.duracao_min), nota: c.nota || '' };
+  st.form = {
+    id: c.id, km: c.km, data: c.data, tempo: tempoParaCampo(c.duracao_min), nota: c.nota || '',
+    esporte: c.esporte || '', esporteNome: c.esporte_nome || ''
+  };
   irPara('lancar');
 }
 function textoPreview(km, min) {
@@ -864,6 +1116,7 @@ function textoPreview(km, min) {
 }
 
 function telaLancar() {
+  const mov = desafioMovimento(st.desafio);
   const ini = diaISO(st.desafio.inicio);
   const fim = diaISO(st.desafio.fim);
   const teto = fim < hojeISO() ? fim : hojeISO();
@@ -871,18 +1124,26 @@ function telaLancar() {
     let data = hojeISO();
     if (data < ini) data = ini;
     if (data > teto) data = teto;
-    st.form = { id: null, km: null, data, tempo: '', nota: '' };
+    st.form = { id: null, km: null, data, tempo: '', nota: '', esporte: '', esporteNome: '' };
   }
   const f = st.form;
-  casca(f.id ? 'Editar corrida' : 'Registrar corrida', `
+  if (f.esporte == null) f.esporte = '';
+  if (f.esporteNome == null) f.esporteNome = '';
+  const titulo = mov ? (f.id ? 'Editar movimento' : 'Registrar movimento') : (f.id ? 'Editar corrida' : 'Registrar corrida');
+  casca(titulo, `
     <form class="card" id="f-corrida" style="max-width:560px" novalidate>
-      <label class="campo"><span>Quilômetros</span>
+      ${mov ? `<div class="campo" id="campo-esporte"><span class="rotulo">Esporte</span>
+        <div class="chips">${ESPORTES.map(([id, nome]) => `<button type="button" class="chip ${f.esporte === id ? 'on' : ''}" data-esporte="${id}">${nome}</button>`).join('')}</div>
+      </div>
+      <label class="campo" id="campo-outro" ${f.esporte === 'outro' ? '' : 'hidden'}><span>Qual esporte</span>
+        <input type="text" name="esporte_nome" maxlength="40" placeholder="Ex.: yoga" value="${esc(f.esporteNome)}" autocomplete="off"></label>` : ''}
+      <label class="campo" id="campo-km" ${mov && !esporteComKm(f.esporte) ? 'hidden' : ''}><span>${mov ? 'Quilômetros (opcional)' : 'Quilômetros'}</span>
         <input type="text" inputmode="decimal" name="km" class="valor-grande" placeholder="0,00" value="${valorParaCampo(f.km)}" autocomplete="off"></label>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
         <label class="campo"><span>Data</span><input type="date" name="data" value="${esc(f.data)}" min="${ini}" max="${teto}" required></label>
-        <label class="campo"><span>Tempo (opcional)</span><input type="text" name="tempo" inputmode="numeric" placeholder="45 ou 1:05" value="${esc(f.tempo)}" autocomplete="off"></label>
+        <label class="campo"><span>${mov ? 'Tempo' : 'Tempo (opcional)'}</span><input type="text" name="tempo" inputmode="numeric" placeholder="45 ou 1:05" value="${esc(f.tempo)}" autocomplete="off"></label>
       </div>
-      <label class="campo"><span>Nota (opcional)</span><input type="text" name="nota" maxlength="200" placeholder="Ex.: parque, treino leve" value="${esc(f.nota)}" autocomplete="off"></label>
+      <label class="campo"><span>Nota (opcional)</span><input type="text" name="nota" maxlength="200" placeholder="${mov ? 'Ex.: aula, parque, treino leve' : 'Ex.: parque, treino leve'}" value="${esc(f.nota)}" autocomplete="off"></label>
       <p class="dica" id="preview"></p>
       <div class="erro" id="f-erro" hidden></div>
       <div class="acoes" style="margin-top:16px">
@@ -893,29 +1154,53 @@ function telaLancar() {
     </form>`, false);
 
   const form = $('#f-corrida');
+  const pintarEsporte = () => {
+    if (!mov) return;
+    $$('[data-esporte]', form).forEach(b => b.classList.toggle('on', b.dataset.esporte === f.esporte));
+    const outro = $('#campo-outro');
+    const km = $('#campo-km');
+    if (outro) outro.hidden = f.esporte !== 'outro';
+    if (km) km.hidden = !esporteComKm(f.esporte);
+  };
+  $$('[data-esporte]', form).forEach(b => b.onclick = () => { f.esporte = b.dataset.esporte; pintarEsporte(); atualizar(); });
   const atualizar = () => {
     const el = $('#preview');
-    if (el) el.textContent = textoPreview(lerNumero(form.km.value), lerTempo(form.tempo.value));
+    if (!el || !form.km || form.km.closest('[hidden]')) { if (el) el.textContent = ''; return; }
+    el.textContent = textoPreview(lerNumero(form.km.value), lerTempo(form.tempo.value));
   };
-  form.km.oninput = atualizar;
+  if (form.km) {
+    form.km.oninput = atualizar;
+    form.km.onblur = () => { const v = lerNumero(form.km.value); if (!isNaN(v)) form.km.value = valorParaCampo(v); };
+  }
   form.tempo.oninput = atualizar;
-  form.km.onblur = () => { const v = lerNumero(form.km.value); if (!isNaN(v)) form.km.value = valorParaCampo(v); };
   atualizar();
-  if (f.km == null) setTimeout(() => form.km.focus(), 50);
+  if (!mov && f.km == null) setTimeout(() => form.km.focus(), 50);
 
   form.onsubmit = async e => {
     e.preventDefault();
     const erro = msg => { const el = $('#f-erro'); el.hidden = false; el.textContent = msg; };
-    const km = Math.round(lerNumero(form.km.value) * 100) / 100;
     const tempo = lerTempo(form.tempo.value);
     const data = form.data.value;
     const nota = form.nota.value.trim();
-    if (!(km > 0)) return erro('Informe os quilômetros.');
-    if (km > 300) return erro('O máximo por corrida é 300 km.');
+    const nomeEsporte = mov && form.esporte_nome ? form.esporte_nome.value.trim() : '';
+    const pedeKm = !mov || esporteComKm(f.esporte);
+    const kmTxt = pedeKm && form.km ? form.km.value.trim() : '';
+    const km = kmTxt ? Math.round(lerNumero(kmTxt) * 100) / 100 : null;
+    if (mov && !ESPORTES.some(([id]) => id === f.esporte)) return erro('Escolha o esporte.');
+    if (mov && f.esporte === 'outro' && (!nomeEsporte || nomeEsporte.length > 40)) return erro('Escreva o esporte, com até 40 letras.');
+    if (!mov && !(km > 0)) return erro('Informe os quilômetros.');
+    if (kmTxt && !(km > 0)) return erro('Os quilômetros precisam ser maiores que zero.');
+    if (km > 300) return erro('O máximo por atividade é 300 km.');
     if (!data || data < ini || data > teto) return erro('A data precisa estar dentro do desafio.');
+    if (mov && tempo == null) return erro('Informe o tempo. Ex.: 45 ou 1:05.');
     if (tempo != null && (!(tempo >= 1) || tempo > 1440 || Number.isNaN(tempo))) return erro('Tempo inválido. Use 45 ou 1:05, ou deixe em branco.');
     if (nota.length > 200) return erro('A nota pode ter até 200 letras.');
-    const dados = { data, km, duracao_min: tempo, nota: nota || null };
+    const dados = { data, km: km > 0 ? km : null, duracao_min: tempo, nota: nota || null };
+    if (mov) {
+      dados.esporte = f.esporte;
+      dados.esporte_nome = f.esporte === 'outro' ? nomeEsporte : null;
+      if (!esporteComKm(f.esporte)) dados.km = null;
+    }
     const btn = $('#b-salvar');
     btn.disabled = true;
     const editando = f.id;
@@ -928,7 +1213,7 @@ function telaLancar() {
     st.form = null;
     if (editando) {
       st.mes = mesDe(data);
-      toast('Corrida atualizada');
+      toast(mov ? 'Movimento atualizado' : 'Corrida atualizada');
       irPara('minhas');
       return;
     }
@@ -943,15 +1228,15 @@ function telaLancar() {
       st.periodo = 'mes';
       ls.set('rc_periodo', 'mes');
     }
-    toast('Corrida registrada');
+    toast(mov ? 'Movimento registrado' : 'Corrida registrada');
     irPara('ranking');
   };
 
   const bx = $('#b-excluir');
   if (bx) bx.onclick = async () => {
-    if (!await confirmar('Excluir esta corrida?')) return;
+    if (!await confirmar(mov ? 'Excluir este movimento?' : 'Excluir esta corrida?')) return;
     await tentar(() => db.remove('corridas', { eq: { id: f.id } }), 'Não foi possível excluir');
-    toast('Corrida excluída');
+    toast(mov ? 'Movimento excluído' : 'Corrida excluída');
     st.form = null;
     irPara('minhas');
   };

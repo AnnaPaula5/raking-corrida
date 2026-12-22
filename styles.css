@@ -23,6 +23,7 @@
   }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; background: var(--bg); color: var(--texto);
   font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
 button, input, select { font: inherit; color: inherit; }
@@ -160,6 +161,24 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--primaria); 
 .vazio { text-align: center; color: var(--suave); padding: 18px 8px; font-size: .92rem; }
 .filtros { display: flex; gap: 7px; overflow-x: auto; padding-bottom: 8px; margin-bottom: 4px; scrollbar-width: none; }
 .filtros .chip { white-space: nowrap; }
+/* Grade de constância (desafio de vários esportes) */
+.grade-pessoa { padding: 10px 0; border-bottom: 1px solid var(--linha); }
+.grade-pessoa:last-of-type { border-bottom: 0; }
+.grade-pessoa.eu { background: var(--primaria-clara); border-radius: 12px; padding: 10px 8px; margin: 4px -8px; border-bottom-color: transparent; }
+.grade-nome { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; min-width: 0; }
+.grade-nome .avatar { width: 26px; height: 26px; font-size: .75rem; }
+.grade-nome .nome { font-weight: 650; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grade-num { font-size: .82rem; font-weight: 700; color: var(--suave); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.quadrados { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 3px; }
+.q { aspect-ratio: 1; border-radius: 4px; background: var(--bg); border: 1px solid var(--linha); padding: 0; display: block; min-width: 0; }
+.grade-pessoa.eu .q:not(.feito) { background: color-mix(in srgb, var(--card) 60%, transparent); }
+.q.feito { border-color: transparent; cursor: pointer; }
+.q.futuro { opacity: .4; border-style: dashed; }
+.q.hoje { outline: 2px solid var(--primaria); outline-offset: -2px; }
+.legenda { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 12px; font-size: .8rem; color: var(--suave); }
+.leg { display: inline-flex; align-items: center; gap: 5px; }
+.leg i { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+
 .passos { margin: 8px 0 0; padding-left: 1.15rem; }
 .passos li { margin: 6px 0; }
 
