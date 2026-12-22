@@ -27,7 +27,22 @@
         'Este app não abre com dois cliques no arquivo. Abra pelo endereço do site (GitHub Pages) ou por um servidor local (http://localhost).';
     }
     if ('serviceWorker' in navigator && location.protocol === 'https:') {
-      navigator.serviceWorker.register('sw.js');
+      // Quando sai versão nova: recarrega sozinho ao abrir o app,
+      // ou na próxima vez que a pessoa voltar para ele (para não perder o que está digitando).
+      const tinhaVersao = !!navigator.serviceWorker.controller;
+      let recarregar = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!tinhaVersao) return;
+        if (performance.now() < 15000) location.reload();
+        else recarregar = true;
+      });
+      navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState !== 'visible') return;
+          if (recarregar) location.reload();
+          else reg.update().catch(() => {});
+        });
+      });
     }
   </script>
 </body>
