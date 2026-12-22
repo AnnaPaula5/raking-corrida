@@ -1,5 +1,5 @@
 // Guarda as telas para abrir rápido; sempre tenta a versão nova primeiro.
-const CACHE = 'corrida-v23';
+const CACHE = 'corrida-v24';
 const ARQUIVOS = ['./', 'index.html', 'styles.css', 'config.js', 'app.js', 'db.js', 'util.js',
   'manifest.webmanifest', 'logo.png', 'sett-icon-192.png', 'sett-icon-512.png', 'sett-icon-maskable-512.png', 'sett-apple-180.png'];
 
