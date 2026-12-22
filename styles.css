@@ -204,6 +204,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--primaria); 
 .marca h1 { margin: 12px 0 2px; font-size: 1.45rem; letter-spacing: -0.03em; }
 .marca p { margin: 0; color: var(--suave); }
 .logo { width: min(66vw, 240px); height: auto; aspect-ratio: 1; margin: 0 auto; border-radius: 50%; display: block; object-fit: cover; background: #071633; }
+.logo-topo { width: min(44vw, 170px); margin-bottom: 16px; }
 
 #toast { position: fixed; left: 50%; bottom: calc(90px + env(safe-area-inset-bottom)); transform: translateX(-50%) translateY(20px);
   background: #1c1917; color: #fff; padding: 10px 16px; border-radius: 10px; opacity: 0; pointer-events: none;
