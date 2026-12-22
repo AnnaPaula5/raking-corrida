@@ -1,7 +1,7 @@
 // Guarda as telas para abrir rápido; sempre tenta a versão nova primeiro.
-const CACHE = 'corrida-v22';
+const CACHE = 'corrida-v23';
 const ARQUIVOS = ['./', 'index.html', 'styles.css', 'config.js', 'app.js', 'db.js', 'util.js',
-  'manifest.webmanifest', 'logo.png', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
+  'manifest.webmanifest', 'logo.png', 'sett-icon-192.png', 'sett-icon-512.png', 'sett-icon-maskable-512.png', 'sett-apple-180.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ARQUIVOS)).then(() => self.skipWaiting()));
